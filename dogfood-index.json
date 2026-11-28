@@ -10,7 +10,7 @@
     "ref": "main",
     "sha": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1"
   },
-  "prepared_at": "2026-11-18T11:50:08Z",
+  "prepared_at": "2026-11-28T14:14:02Z",
   "problems": [
     {
       "id": "umfpack-selected-inverse",
@@ -74,6 +74,26 @@
           ],
           "result": "passed",
           "detail": "326/326 assertions passed at 7e99b8239704457aaccb5c86750a679dd5986a31 on Linux x86_64, with one Julia thread and one BLAS thread. KLU.jl 0.6.0 was loaded."
+        },
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.12.7",
+          "bounds": "forced",
+          "tests": [
+            "test/test_lu.jl"
+          ],
+          "result": "passed",
+          "detail": "324/324 assertions passed at 7e99b8239704457aaccb5c86750a679dd5986a31 on Linux x86_64, with one Julia thread and one BLAS thread. KLU.jl 0.6.1 was loaded. The suite checks every stored entry of three columns of a randomly generated matrix. This Julia version draws a matrix with two fewer stored entries in those columns than Julia 1.10.12, hence 324 assertions instead of 326."
+        },
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.13.4",
+          "bounds": "forced",
+          "tests": [
+            "test/test_lu.jl"
+          ],
+          "result": "passed",
+          "detail": "324/324 assertions passed at 7e99b8239704457aaccb5c86750a679dd5986a31 on Linux x86_64, with one Julia thread and one BLAS thread. KLU.jl 0.6.1 was loaded. The count matches Julia 1.12.7."
         }
       ]
     },
@@ -126,6 +146,26 @@
           ],
           "result": "passed",
           "detail": "278/278 assertions passed at 7e99b8239704457aaccb5c86750a679dd5986a31 on Linux x86_64, with one Julia thread and one BLAS thread. KLU.jl 0.6.0 was loaded."
+        },
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.12.7",
+          "bounds": "forced",
+          "tests": [
+            "test/test_klu.jl"
+          ],
+          "result": "passed",
+          "detail": "278/278 assertions passed at 7e99b8239704457aaccb5c86750a679dd5986a31 on Linux x86_64, with one Julia thread and one BLAS thread, using KLU.jl 0.6.1. That release adds a lock on the factorization, which KLU.jl 0.6.0 does not have. The extension holds it while it reads the factors."
+        },
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.13.4",
+          "bounds": "forced",
+          "tests": [
+            "test/test_klu.jl"
+          ],
+          "result": "passed",
+          "detail": "278/278 assertions passed at 7e99b8239704457aaccb5c86750a679dd5986a31 on Linux x86_64, with one Julia thread and one BLAS thread, using KLU.jl 0.6.1."
         }
       ]
     }

@@ -106,6 +106,20 @@ end
 @inline is_symmetric(::SupernodalMatrix{Tr, Sym}) where {Tr, Sym} = Sym
 @inline is_depermuted(::SupernodalMatrix{Tr, Sym, Dep}) where {Tr, Sym, Dep} = Dep
 
+# Check before reading numeric storage: symbolic and failed factorizations do
+# not provide a complete numeric factor for selected inversion.
+function _checked_cholmod_factor(F::SparseArrays.CHOLMOD.Factor)
+    s = unsafe_load(pointer(F))
+    s.xtype == SparseArrays.CHOLMOD.CHOLMOD_PATTERN && throw(
+        SparseArrays.CHOLMOD.CHOLMODException("only numeric factors are supported"),
+    )
+    if s.minor < s.n
+        pivot = Int(s.minor) + 1
+        throw(Bool(s.is_ll) ? LinearAlgebra.PosDefException(pivot) : LinearAlgebra.ZeroPivotException(pivot))
+    end
+    return s
+end
+
 """
     SupernodalMatrix(
         F::SparseArrays.CHOLMOD.Factor;
@@ -119,25 +133,28 @@ Construct a `SupernodalMatrix` from a supernodal Cholesky factorization.
 Keyword arguments are explained in the `SupernodalMatrix` docstring.
 """
 function SupernodalMatrix(
-        F::SparseArrays.CHOLMOD.Factor;
+        F::SparseArrays.CHOLMOD.Factor{Tv, Ti};
         transpose_chunks = false,
         symmetric_access = false,
         depermuted_access = false,
-    )
-    s = unsafe_load(pointer(F))
+    ) where {Tv, Ti}
+    s = _checked_cholmod_factor(F)
     if !Bool(s.is_super)
         throw(ArgumentError("Expected supernodal Cholesky decomposition."))
     end
+    Tv === Float64 || throw(ArgumentError("supernodal selected inversion requires Float64 factors"))
     N, M = size(F)
     n_super = Int(s.nsuper)
     max_super_rows = Int(s.maxesize)
-    conv = p -> Base.unsafe_convert(Ptr{Int}, p)
-    conv_float = p -> Base.unsafe_convert(Ptr{Float64}, p)
-    super_to_col = copy(unsafe_wrap(Array, conv(s.super), n_super + 1))
-    super_to_vals = copy(unsafe_wrap(Array, conv(s.px), n_super + 1))
-    super_to_rows = copy(unsafe_wrap(Array, conv(s.pi), n_super + 1))
-    rows = copy(unsafe_wrap(Array, conv(s.s), Int(s.ssize)))
-    vals = copy(unsafe_wrap(Array, conv_float(s.x), Int(s.xsize)))
+    super_to_col, super_to_vals, super_to_rows, rows, vals = GC.@preserve F begin
+        (
+            Vector{Int}(unsafe_wrap(Array, Ptr{Ti}(s.super), n_super + 1)),
+            Vector{Int}(unsafe_wrap(Array, Ptr{Ti}(s.px), n_super + 1)),
+            Vector{Int}(unsafe_wrap(Array, Ptr{Ti}(s.pi), n_super + 1)),
+            Vector{Int}(unsafe_wrap(Array, Ptr{Ti}(s.s), Int(s.ssize))),
+            copy(unsafe_wrap(Array, Ptr{Float64}(s.x), Int(s.xsize))),
+        )
+    end
 
     return SupernodalMatrix(
         N,
@@ -303,6 +320,7 @@ function partition_Sj(S::SupernodalMatrix, Sj)
 end
 
 function Base.getindex(S::SupernodalMatrix{Tr, Sym, Dep}, I::Vararg{Int, 2}) where {Tr, Sym, Dep}
+    @boundscheck checkbounds(S, I...)
     i, j = I
     if Dep
         i, j = S.invperm[[i, j]]
@@ -432,6 +450,7 @@ the lower triangle, so the symmetric counterpart contributions are added in a
 second pass.
 """
 function dot(S::SupernodalMatrix{Tr, Sym, Dep}, B::SparseMatrixCSC) where {Tr, Sym, Dep}
+    _check_extract_size(S, B)
     if Dep
         p = invperm(S.invperm)
         B = B[p, p]
@@ -528,7 +547,7 @@ function dot(S::SupernodalMatrix{Tr, Sym, Dep}, B::SparseMatrixCSC) where {Tr, S
     return result
 end
 
-dot(B::SparseMatrixCSC, S::SupernodalMatrix) = dot(S, B)
+dot(B::SparseMatrixCSC, S::SupernodalMatrix) = conj(dot(S, B))
 
 # ── Selected-inverse extraction at a sparse pattern ──────────────────────────
 #
@@ -547,6 +566,21 @@ function _zeros_like_pattern(B::SparseMatrixCSC)
     return SparseMatrixCSC(
         B.m, B.n, copy(B.colptr), copy(rowvals(B)), zeros(Float64, nnz(B)),
     )
+end
+
+function _check_extract_size(Z::AbstractMatrix, B::SparseMatrixCSC)
+    size(Z) == size(B) || throw(
+        DimensionMismatch("source has size $(size(Z)), pattern has size $(size(B))"),
+    )
+    return nothing
+end
+
+function _check_extract_dest(dest::SparseMatrixCSC, B::SparseMatrixCSC)
+    size(dest) == size(B) || throw(DimensionMismatch("dest and B must have the same size"))
+    (dest.colptr == B.colptr && rowvals(dest) == rowvals(B)) || throw(
+        ArgumentError("dest must have the sparsity pattern of B"),
+    )
+    return nothing
 end
 
 """
@@ -668,6 +702,7 @@ copy of `B`) so that its nonzero order matches `plan`.
 function selinv_extract_setup(
         S::SupernodalMatrix{Tr, Sym, Dep}, B::SparseMatrixCSC,
     ) where {Tr, Sym, Dep}
+    _check_extract_size(S, B)
     Bp = Dep ? B[invperm(S.invperm), invperm(S.invperm)] : B
     src = _selinv_extract_src!(zeros(Int, nnz(Bp)), S, Bp)
 
@@ -694,13 +729,14 @@ Fill `dest.nzval` from `S.vals` using a `plan` from [`selinv_extract_setup`](@re
 refactorizations of the same symbolic factor.
 """
 function selinv_extract!(dest::SparseMatrixCSC, S::SupernodalMatrix, plan::Vector{Int})
+    _check_extract_size(S, dest)
     nz = nonzeros(dest)
     length(nz) == length(plan) || throw(
         DimensionMismatch(
             "dest has $(length(nz)) nonzeros but plan has $(length(plan)) entries",
         ),
     )
-    vals = S.vals
+    vals = Base.mightalias(nz, S.vals) ? copy(S.vals) : S.vals
     @inbounds for t in eachindex(nz)
         k = plan[t]
         nz[t] = iszero(k) ? 0.0 : vals[k]
@@ -727,6 +763,7 @@ plan with [`selinv_extract_setup`](@ref) and use the allocation-free
 function selinv_extract(
         S::SupernodalMatrix{Tr, Sym, Dep}, B::SparseMatrixCSC,
     ) where {Tr, Sym, Dep}
+    _check_extract_size(S, B)
     Bp = Dep ? B[invperm(S.invperm), invperm(S.invperm)] : B
     src = _selinv_extract_src!(zeros(Int, nnz(Bp)), S, Bp)
     vals = S.vals
@@ -748,6 +785,7 @@ pattern, cache a plan via [`selinv_extract_setup`](@ref) and use the `plan`
 method instead.
 """
 function selinv_extract!(dest::SparseMatrixCSC, S::SupernodalMatrix, B::SparseMatrixCSC)
+    _check_extract_dest(dest, B)
     copyto!(nonzeros(dest), nonzeros(selinv_extract(S, B)))
     return dest
 end
@@ -761,9 +799,9 @@ depermuted) rather than a `SupernodalMatrix`. Reads `Z[i, j]` at `B`'s pattern
 via ordinary indexing. `dest` must carry `B`'s pattern.
 """
 function selinv_extract!(dest::SparseMatrixCSC, Z::AbstractMatrix, B::SparseMatrixCSC)
-    (dest.m, dest.n) == (B.m, B.n) || throw(
-        DimensionMismatch("dest and B must have the same size"),
-    )
+    _check_extract_size(Z, B)
+    _check_extract_dest(dest, B)
+    Z = Base.unalias(dest, Z)
     rv = rowvals(B)
     nzd = nonzeros(dest)
     @inbounds for j in 1:B.n

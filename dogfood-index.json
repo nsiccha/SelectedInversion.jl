@@ -3,20 +3,20 @@
   "line": {
     "repo": "nsiccha/SelectedInversion.jl",
     "ref": "dogfood",
-    "sha": "7e99b8239704457aaccb5c86750a679dd5986a31"
+    "sha": "664f4324a406be5a6bc2c559547e8ac9219f69ff"
   },
   "upstream": {
     "repo": "timweiland/SelectedInversion.jl",
     "ref": "main",
     "sha": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1"
   },
-  "prepared_at": "2026-11-28T14:14:02Z",
+  "prepared_at": "2026-12-02T14:43:58Z",
   "problems": [
     {
       "id": "umfpack-selected-inverse",
       "role": "fix",
       "title": "Selected inverse entries from a pivoted UMFPACK factorization",
-      "summary": "A nonsingular sparse matrix can have a zero pivot in an unpivoted LDLᵀ factorization or be unsuitable for Cholesky. UMFPACK can factor these matrices, but upstream SelectedInversion.jl cannot use its factors to compute inverse entries at a requested sparsity pattern.",
+      "summary": "A nonsingular sparse matrix can have a zero pivot in an unpivoted LDL\u1d40 factorization or be unsuitable for Cholesky. UMFPACK can factor these matrices, but upstream SelectedInversion.jl cannot use its factors to compute inverse entries at a requested sparsity pattern.",
       "repairs": [],
       "upstream_refs": [
         {
@@ -166,6 +166,42 @@
           ],
           "result": "passed",
           "detail": "278/278 assertions passed at 7e99b8239704457aaccb5c86750a679dd5986a31 on Linux x86_64, with one Julia thread and one BLAS thread, using KLU.jl 0.6.1."
+        }
+      ]
+    },
+    {
+      "id": "sparse-inverse-boundary-contracts",
+      "role": "fix",
+      "title": "Validate sparse extraction and factor storage at public boundaries",
+      "summary": "Invalid sparse patterns or indices can reach unchecked storage operations; aliased extraction buffers and complex dot products can produce incorrect results. Unsuccessful or incompatible CHOLMOD factors need validation before their storage is read. Empty, integer and extreme-scale tridiagonal factors also need safe recurrence arithmetic.",
+      "repairs": [],
+      "upstream_refs": [],
+      "fix": {
+        "branch": "dogfood",
+        "commits": [
+          {
+            "sha": "664f4324a406be5a6bc2c559547e8ac9219f69ff",
+            "title": "Validate sparse extraction, factor storage and tridiagonal scaling",
+            "original": []
+          }
+        ],
+        "why_together": "The commit carries public input and storage validation, arithmetic corrections, and their focused regression tests. Its source tree is the exact tree used for the completed boundary audit."
+      },
+      "depends_on": [],
+      "requires": [],
+      "validation": [
+        {
+          "base": "7e99b8239704457aaccb5c86750a679dd5986a31",
+          "julia": "1.10.12",
+          "bounds": "forced for boundary and extension checks",
+          "tests": [
+            "test/test_boundary_contracts.jl",
+            "test/test_tridiagonal_scaling.jl",
+            "focused simplicial, LDL, dot and extraction checks",
+            "3x3 KLU and LDLFactorizations extension smoke"
+          ],
+          "result": "passed",
+          "detail": "400 affected assertions passed across component runs: boundary 178, simplicial 91, LDL 17, dot 14, extraction 80, tridiagonal scaling 16 and extension smoke 4. Components ran during development; the final public tree matches the landed audit tree exactly. No full-suite, cross-version, docs build or broad performance claim."
         }
       ]
     }

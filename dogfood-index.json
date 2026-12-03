@@ -3,14 +3,14 @@
   "line": {
     "repo": "nsiccha/SelectedInversion.jl",
     "ref": "dogfood",
-    "sha": "664f4324a406be5a6bc2c559547e8ac9219f69ff"
+    "sha": "539aefa144d4f36cdcf97c168b516be46eafc1f6"
   },
   "upstream": {
     "repo": "timweiland/SelectedInversion.jl",
     "ref": "main",
     "sha": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1"
   },
-  "prepared_at": "2026-12-02T14:43:58Z",
+  "prepared_at": "2026-12-03T02:41:41Z",
   "problems": [
     {
       "id": "umfpack-selected-inverse",
@@ -202,6 +202,42 @@
           ],
           "result": "passed",
           "detail": "400 affected assertions passed across component runs: boundary 178, simplicial 91, LDL 17, dot 14, extraction 80, tridiagonal scaling 16 and extension smoke 4. Components ran during development; the final public tree matches the landed audit tree exactly. No full-suite, cross-version, docs build or broad performance claim."
+        }
+      ]
+    },
+    {
+      "id": "klu-factor-buffer-reuse",
+      "role": "fix",
+      "title": "Reuse lower-factor buffers during KLU selected inversion",
+      "summary": "Each repeated selected-inverse computation copied a temporary sparse transpose of the KLU lower factor into buffers the workspace already owned. Writing the transpose directly into those buffers avoids that allocation.",
+      "repairs": [],
+      "upstream_refs": [],
+      "fix": {
+        "branch": "dogfood",
+        "commits": [
+          {
+            "sha": "539aefa144d4f36cdcf97c168b516be46eafc1f6",
+            "title": "Reuse lower-factor buffers during KLU selected inversion",
+            "original": []
+          }
+        ],
+        "why_together": "The buffer update and focused regression checks form one change. The checks cover real and complex values, 32-bit and 64-bit indices, shrinking and growing factors, buffer reuse and unchanged inputs."
+      },
+      "depends_on": [
+        "klu-selected-inverse"
+      ],
+      "requires": [],
+      "validation": [
+        {
+          "base": "664f4324a406be5a6bc2c559547e8ac9219f69ff",
+          "julia": "1.10.12",
+          "bounds": "default",
+          "tests": [
+            "test/test_lu.jl",
+            "test/test_klu.jl"
+          ],
+          "result": "passed",
+          "detail": "326 UMFPACK and 398 KLU assertions passed on the identical source tree, including 120 new buffer assertions. Linux x86_64, one Julia and one BLAS thread; KLU 0.6.2 from nsiccha/KLU.jl at e97a101932d2ab172289f9d6f25814cb5ef84a22. Six arrow/cell fixtures from 34 to 1532 rows used about 11% less total KLU reuse allocation; the adapter transpose allocated zero. Shared-host timings do not establish an end-to-end speedup. No full-suite or new cross-version result."
         }
       ]
     }

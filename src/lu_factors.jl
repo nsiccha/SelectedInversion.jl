@@ -166,11 +166,16 @@ function _set_factors!(
     ) where {Tv, Ti}
     n = size(L, 1)
     Ug = iszero(nnz(F)) ? U : U + _unit_lower_solve(L, F)
-    Lrows = copy(transpose(L))
     f.n = n
-    _copy_zero_based!(f.Lp, SparseArrays.getcolptr(Lrows))
-    _copy_zero_based!(f.Lj, rowvals(Lrows))
-    copyto!(resize!(f.Lx, nnz(Lrows)), nonzeros(Lrows))
+    # Transpose into the owned factor buffers instead of allocating a second
+    # copy of L on every read. Start with valid one-based CSC storage, then
+    # convert the completed transpose to the native zero-based row layout.
+    fill!(resize!(f.Lp, n + 1), one(Ti))
+    f.Lp[end] = nnz(L) + 1
+    Lrows = SparseMatrixCSC(n, n, f.Lp, resize!(f.Lj, nnz(L)), resize!(f.Lx, nnz(L)))
+    transpose!(Lrows, L)
+    _copy_zero_based!(f.Lp, f.Lp)
+    _copy_zero_based!(f.Lj, f.Lj)
     _copy_zero_based!(f.Up, SparseArrays.getcolptr(Ug))
     _copy_zero_based!(f.Ui, rowvals(Ug))
     copyto!(resize!(f.Ux, nnz(Ug)), nonzeros(Ug))

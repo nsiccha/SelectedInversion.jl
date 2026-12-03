@@ -41,6 +41,36 @@ function reducible(rng, sizes; T = Float64)
 end
 
 @testset "Pivoted sparse LU (KLU)" begin
+    @testset "Factor row buffers survive reuse and resizing" begin
+        for Tv in (Float64, ComplexF64), Ti in (Int32, Int64)
+            f = SelectedInversion._LUFactors{Tv, Ti}()
+            for n in (8, 3, 12), shift in (0.0, 0.1)
+                offdiag = Tv === ComplexF64 ? Tv(-0.2 + 0.3im) : Tv(-0.2)
+                A = SparseMatrixCSC{Tv, Ti}(
+                    spdiagm(
+                        -1 => fill(offdiag, n - 1), 0 => fill(Tv(2 + shift), n),
+                        1 => fill(Tv(0.1), n - 1),
+                    )
+                )
+                K = klu(A)
+                factors = (K.L, K.U, K.F, K.p, K.q, K.Rs)
+                original = deepcopy(factors)
+                SelectedInversion._set_factors!(f, factors...)
+                L = factors[1]
+                # The adapter's native L storage is a plain transpose, with
+                # zero-based indices. Complex values must not be conjugated.
+                Lrows = SparseMatrixCSC(n, n, f.Lp .+ 1, f.Lj .+ 1, copy(f.Lx))
+                @test Lrows == transpose(L)
+                @test factors == original
+                buffers = (f.Lp, f.Lj, f.Lx)
+                SelectedInversion._set_factors!(f, factors...)
+                @test all(a === b for (a, b) in zip(buffers, (f.Lp, f.Lj, f.Lx)))
+                @test f.Lx == nonzeros(Lrows)
+                @test factors == original
+            end
+        end
+    end
+
     @testset "Augmented scalar systems with zero or indefinite pivots" begin
         n_cases = 0
         for d in (-1.0, 0.0, 1.0, 2.0), b in (0.1, 1.0, 2.0), w in (-2.0, -1.0, 0.0, 1.0, 2.0, 4.0)

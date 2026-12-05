@@ -236,6 +236,29 @@ end
         @test nonzeros(dest2) == nonzeros(dest)
     end
 
+    @testset "Workspace reuse across triangular and diagonal factor structures" begin
+        for Tv in (Float64, ComplexF64), Ti in (Int32, Int64)
+            D = spdiagm(0 => Tv[4, 5, 6, 7])
+            offdiag = Tv <: Complex ? Tv[1 + im, 2 - im, -1 + im] : Tv[1, 2, -1]
+            L = spdiagm(-1 => offdiag)
+            U = copy(transpose(L))
+            B = sparse(ones(Tv, 4, 4))
+            B.nzval .= 0                 # the full stored pattern is requested
+            ws = LUSelInvWorkspace(lu(SparseMatrixCSC{Tv, Ti}(D)), B)
+            dest = similar(B)
+            # Grow, shrink and switch both prepared orientations on one workspace.
+            for A in (D + L, D + U, D, D + L + U, D)
+                F = lu(SparseMatrixCSC{Tv, Ti}(A))
+                selinv!(dest, ws, F)
+                @test Matrix(dest) ≈ inv(Matrix(A))
+                preparations = ws.preparations
+                selinv!(dest, ws, F)
+                @test ws.preparations == preparations
+                @test Matrix(dest) ≈ inv(Matrix(A))
+            end
+        end
+    end
+
     @testset "Argument checks" begin
         A = sparse([2.0 1; 1 3])
         F = lu(A)

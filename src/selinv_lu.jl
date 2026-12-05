@@ -262,74 +262,62 @@ function _prepare!(ws::LUSelInvWorkspace{Tv}) where {Tv}
 end
 
 # Strictly lower part of L, by columns, from UMFPACK's row storage.
-function _prepare_L!(ws::LUSelInvWorkspace{Tv}) where {Tv}
+function _prepare_L!(ws::LUSelInvWorkspace)
     f = ws.factors
-    n = ws.n
-    colptr = resize!(ws.L_colptr, n + 1)
-    fill!(colptr, 0)
-    @inbounds for i in 1:n, t in (f.Lp[i] + 1):f.Lp[i + 1]
-        k = f.Lj[t] + 1
-        k < i && (colptr[k + 1] += 1)
-    end
-    colptr[1] = 1
-    @inbounds for k in 1:n
-        colptr[k + 1] += colptr[k]
-    end
-    nz = colptr[n + 1] - 1
-    rowval = resize!(ws.L_rowval, nz)
-    src = resize!(ws.L_src, nz)
-    resize!(ws.L_val, nz)
-    next = colptr[1:n]
-    # Rows are visited in increasing order, so each column comes out sorted.
-    @inbounds for i in 1:n, t in (f.Lp[i] + 1):f.Lp[i + 1]
-        k = f.Lj[t] + 1
-        if k < i
-            s = next[k]
-            rowval[s] = i
-            src[s] = t
-            next[k] = s + 1
-        end
-    end
+    _transpose_strict_structure!(ws.L_colptr, ws.L_rowval, ws.L_src, f.Lp, f.Lj, ws.n)
+    resize!(ws.L_val, length(ws.L_src))
     return ws
 end
 
 # Strictly upper part of U, by rows, from UMFPACK's column storage.
-function _prepare_U!(ws::LUSelInvWorkspace{Tv}) where {Tv}
+function _prepare_U!(ws::LUSelInvWorkspace)
     f = ws.factors
-    n = ws.n
-    rowptr = resize!(ws.U_rowptr, n + 1)
-    fill!(rowptr, 0)
-    diag_src = resize!(ws.U_diag_src, n)
-    fill!(diag_src, 0)
-    resize!(ws.U_diag, n)
-    @inbounds for j in 1:n, t in (f.Up[j] + 1):f.Up[j + 1]
-        k = f.Ui[t] + 1
-        if k < j
-            rowptr[k + 1] += 1
-        elseif k == j
-            diag_src[j] = t
+    _transpose_strict_structure!(
+        ws.U_rowptr, ws.U_colval, ws.U_src, f.Up, f.Ui, ws.n, ws.U_diag_src,
+    )
+    resize!(ws.U_val, length(ws.U_src))
+    resize!(ws.U_diag, ws.n)
+    return ws
+end
+
+# Both native layouts store strict entries with inner index < outer index:
+# L by rows, U by columns. Transpose that structure to 1-based storage and
+# retain each entry's source position for numeric refresh. Optionally collect
+# the diagonal sources in the same pass (U needs them; L is unit triangular).
+function _transpose_strict_structure!(ptr, idx, src, native_ptr, native_idx, n, diag_src = nothing)
+    resize!(ptr, n + 1)
+    fill!(ptr, 0)
+    if diag_src !== nothing
+        resize!(diag_src, n)
+        fill!(diag_src, 0)
+    end
+    @inbounds for i in 1:n, t in (native_ptr[i] + 1):native_ptr[i + 1]
+        k = native_idx[t] + 1
+        if k < i
+            ptr[k + 1] += 1
+        elseif k == i && diag_src !== nothing
+            diag_src[i] = t
         end
     end
-    rowptr[1] = 1
+    ptr[1] = 1
     @inbounds for k in 1:n
-        rowptr[k + 1] += rowptr[k]
+        ptr[k + 1] += ptr[k]
     end
-    nz = rowptr[n + 1] - 1
-    colval = resize!(ws.U_colval, nz)
-    src = resize!(ws.U_src, nz)
-    resize!(ws.U_val, nz)
-    next = rowptr[1:n]
-    # Columns are visited in increasing order, so each row comes out sorted.
-    @inbounds for j in 1:n, t in (f.Up[j] + 1):f.Up[j + 1]
-        k = f.Ui[t] + 1
-        if k < j
+    nz = ptr[n + 1] - 1
+    resize!(idx, nz)
+    resize!(src, nz)
+    next = ptr[1:n]
+    # Outer indices are visited in order, so each output segment is sorted.
+    @inbounds for i in 1:n, t in (native_ptr[i] + 1):native_ptr[i + 1]
+        k = native_idx[t] + 1
+        if k < i
             s = next[k]
-            colval[s] = j
+            idx[s] = i
             src[s] = t
             next[k] = s + 1
         end
     end
-    return ws
+    return nothing
 end
 
 # Requested entries of A⁻¹, as entries (r, c) of X: those below the diagonal

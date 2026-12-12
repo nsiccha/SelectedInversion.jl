@@ -14,8 +14,8 @@ using SparseArrays
 
 const _KLUFactorization = KLU.AbstractKLUFactorization
 
-SelectedInversion.LUSelInvWorkspace(K::_KLUFactorization{Tv, Ti}, B::SparseMatrixCSC) where {Tv, Ti} =
-    _lu_workspace(K, B, Tv, Ti)
+SelectedInversion._lu_types(::_KLUFactorization{Tv, Ti}) where {Tv, Ti} = (Tv, Ti)
+SelectedInversion.LUSelInvWorkspace(K::_KLUFactorization, B::SparseMatrixCSC) = _lu_workspace(K, B)
 
 SelectedInversion.selinv(K::_KLUFactorization, B::SparseMatrixCSC) = _selinv_lu(K, B)
 

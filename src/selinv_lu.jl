@@ -52,7 +52,9 @@ to compute the values, including after refactorizing `F` (`lu!` or `klu!`).
 
 Every stored entry of `B` is a requested position, including explicitly stored
 zeros; the values of `B` are ignored. `B` uses the original row and column
-numbering of `A`.
+numbering of `A`. The workspace takes its value and index types from `F`.
+The request may use other types, for example a Boolean pattern with 32-bit
+indices for a complex factorization with 64-bit indices.
 
 A workspace is not safe for concurrent use. Give each task or thread its own
 workspace.
@@ -96,10 +98,11 @@ end
 
 Base.size(ws::LUSelInvWorkspace) = (ws.n, ws.n)
 
-LUSelInvWorkspace(F::_UmfpackLU{Tv, Ti}, B::SparseMatrixCSC) where {Tv, Ti} =
-    _lu_workspace(F, B, Tv, Ti)
+_lu_types(::_UmfpackLU{Tv, Ti}) where {Tv, Ti} = (Tv, Ti)
+LUSelInvWorkspace(F::_UmfpackLU, B::SparseMatrixCSC) = _lu_workspace(F, B)
 
-function _lu_workspace(F::Factorization, B::SparseMatrixCSC, ::Type{Tv}, ::Type{Ti}) where {Tv, Ti}
+function _lu_workspace(F::Factorization, B::SparseMatrixCSC)
+    Tv, Ti = _lu_types(F)
     n = size(F, 1)
     size(B) == size(F) || throw(
         DimensionMismatch("requested pattern has size $(size(B)), factorization has size $(size(F))"),
@@ -188,8 +191,11 @@ requested pattern of `ws`, where `F` is a sparse LU factorization of `A`
 pattern (same `colptr` and `rowval`), for example `similar(B, eltype(F))` for
 the `B` passed to [`LUSelInvWorkspace`](@ref).
 
-`F` may be a refactorization (`lu!`, `klu!`) of a different matrix with the same
-size. The factorization may choose different pivots for different values.
+`F` may come from either solver, including after `lu!` or `klu!`. Its size,
+value type and index type must match those of the original factorization.
+A value or index type mismatch raises `ArgumentError` before modifying `dest`
+or `ws`. Construct a new workspace to change either factor type.
+
 `selinv!` compares the pivot sequence and factor pattern of `F` with those `ws`
 was prepared for. When they agree, only the numeric phase runs; for UMFPACK the
 only memory allocated is the temporary `O(n)` workspace UMFPACK uses while
@@ -200,9 +206,16 @@ initial one.
 """
 selinv!(dest::SparseMatrixCSC, ws::LUSelInvWorkspace, F::_UmfpackLU) = _selinv_lu!(dest, ws, F)
 
-function _selinv_lu!(dest::SparseMatrixCSC, ws::LUSelInvWorkspace, F::Factorization)
+function _selinv_lu!(dest::SparseMatrixCSC, ws::LUSelInvWorkspace{Tv, Ti}, F::Factorization) where {Tv, Ti}
     size(F) == size(ws) || throw(
         DimensionMismatch("factorization has size $(size(F)), workspace has size $(size(ws))"),
+    )
+    Fv, Fi = _lu_types(F)
+    (Fv === Tv && Fi === Ti) || throw(
+        ArgumentError(
+            "workspace expects $Tv values and $Ti indices, factorization has $Fv values and $Fi indices. " *
+                "Construct a new LUSelInvWorkspace(F, B) for these factor types.",
+        ),
     )
     _check_dest_pattern(dest, ws)
     _refresh_lu!(ws, F)

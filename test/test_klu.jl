@@ -248,7 +248,7 @@ end
             F = klu(K)
             ws = LUSelInvWorkspace(F, B)
             push!(ratios, (length(ws.lo_rowval) + length(ws.up_colval) + ws.n) / size(K, 1))
-            Z = float(copy(B))
+            Z = similar(B, eltype(F))
             selinv!(Z, ws, F)
             @test Z[1, 1] ≈ 1 + (n - 1) * 1.0e-4
             @test Z[2, 2] ≈ 1

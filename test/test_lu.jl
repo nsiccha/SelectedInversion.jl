@@ -82,7 +82,7 @@ end
             @test lu_relerr(selinv(F, K), E) < 1.0e-12
             full = sparse(ones(Bool, 3, 3))
             ws = LUSelInvWorkspace(F, full)
-            @test lu_relerr(selinv!(float(copy(full)), ws, F), E) < 1.0e-12
+            @test lu_relerr(selinv!(similar(full, eltype(F)), ws, F), E) < 1.0e-12
             n_excess += closure_excess(LUSelInvWorkspace(F, K), F) > 0
         end
         @test n_cases == 43
@@ -289,7 +289,7 @@ end
             F = lu(K)
             ws = LUSelInvWorkspace(F, B)
             push!(ratios, closure_size(ws) / size(K, 1))
-            Z = float(copy(B))
+            Z = similar(B, eltype(F))
             selinv!(Z, ws, F)
             @test Z[1, 1] ≈ 1 + (n - 1) * 1.0e-4
             @test Z[2, 2] ≈ 1

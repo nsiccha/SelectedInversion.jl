@@ -118,6 +118,10 @@ For any square nonsingular sparse matrix, use a sparse LU factorization
 need:
 
 ```julia
+using SelectedInversion, LinearAlgebra, SparseArrays
+
+A = spdiagm(ComplexF64[2, 1 + im])
+B = spdiagm([true, false])   # both positions are stored
 F = lu(A)                    # UMFPACK, with row scaling and pivoting
 Z = selinv(F, B)             # inv(A) at the stored positions of B
 d = selinv_diag(F)           # diag(inv(A))
@@ -131,26 +135,41 @@ pattern of a symmetric `A`, and `B = sparse(A')` the entries needed for
 and for matrices with zeros on the diagonal, where an unpivoted `LDLᵀ`
 factorization breaks down.
 
-To repeat the computation after refactorizing a matrix with the same pattern,
-reuse a workspace:
+To repeat the computation with new values, reuse a workspace. Take the
+destination's sparsity pattern from the request and its value type from the
+factorization. Here is a complete UMFPACK example.
 
 ```julia
+using SelectedInversion, LinearAlgebra, SparseArrays
+
+A = spdiagm(ComplexF64[2, 1 + im])
+B = spdiagm([true, false])
+F = lu(A)
 ws = LUSelInvWorkspace(F, B)
-Z = float(copy(B))
-lu!(F, A_new)
-selinv!(Z, ws, F)            # prepared again only if UMFPACK changed its pivots
+Z = similar(B, eltype(F))
+lu!(F, 2A)
+selinv!(Z, ws, F)            # diagonal [0.25, 0.25 - 0.25im]
 ```
 
 KLU factorizations from [KLU.jl](https://github.com/JuliaSparse/KLU.jl) work the
 same way through a package extension, including KLU's block triangular form:
 
 ```julia
-using KLU
+using SelectedInversion, LinearAlgebra, SparseArrays, KLU
+
+A = spdiagm(ComplexF64[2, 1 + im])
+B = spdiagm([true, false])
 F = klu(A)
-Z = selinv(F, B)
-klu!(F, A_new)
-selinv!(Z, ws, F)            # ws = LUSelInvWorkspace(F, B)
+ws = LUSelInvWorkspace(F, B)
+Z = similar(B, eltype(F))
+klu!(F, 2A)
+selinv!(Z, ws, F)            # diagonal [0.25, 0.25 - 0.25im]
 ```
+
+You can switch solvers if the factor size, value type and index type match.
+Changing either type requires a new workspace. The request can have its own
+value and index types. A change in pivots or factor sparsity triggers fresh
+symbolic preparation automatically.
 
 KLU's refactorization can be much faster than UMFPACK's on systems with a few
 dense rows and columns (such as a saddle-point system with a coupling row),

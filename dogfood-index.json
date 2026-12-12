@@ -3,20 +3,20 @@
   "line": {
     "repo": "nsiccha/SelectedInversion.jl",
     "ref": "dogfood",
-    "sha": "fd163980ecb6fe5b8e0d38335e5b5cd56e1cb178"
+    "sha": "763ba196a7207d9349d540cf51b216e6877df1cf"
   },
   "upstream": {
     "repo": "timweiland/SelectedInversion.jl",
     "ref": "main",
     "sha": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1"
   },
-  "prepared_at": "2026-12-05T14:10:37Z",
+  "prepared_at": "2026-12-12T15:05:52Z",
   "problems": [
     {
       "id": "umfpack-selected-inverse",
       "role": "fix",
       "title": "Selected inverse entries from a pivoted UMFPACK factorization",
-      "summary": "A nonsingular sparse matrix can have a zero pivot in an unpivoted LDL\u1d40 factorization or be unsuitable for Cholesky. UMFPACK can factor these matrices, but upstream SelectedInversion.jl cannot use its factors to compute inverse entries at a requested sparsity pattern.",
+      "summary": "A nonsingular sparse matrix can have a zero pivot in an unpivoted LDLᵀ factorization or be unsuitable for Cholesky. UMFPACK can factor these matrices, but upstream SelectedInversion.jl cannot use its factors to compute inverse entries at a requested sparsity pattern.",
       "repairs": [],
       "upstream_refs": [
         {
@@ -114,6 +114,26 @@
           ],
           "result": "passed",
           "detail": "384/384 assertions passed at fd163980ecb6fe5b8e0d38335e5b5cd56e1cb178 on Linux x86_64, with one Julia thread and one BLAS thread. KLU 0.6.2 from nsiccha/KLU.jl at e97a101932d2ab172289f9d6f25814cb5ef84a22 was loaded. The suite checks every stored entry of three columns of a randomly generated matrix, which has two fewer stored entries on this Julia version than on 1.10.12."
+        },
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.10.12",
+          "bounds": "forced",
+          "tests": [
+            "test/test_lu.jl"
+          ],
+          "result": "passed",
+          "detail": "386/386 assertions passed in the listed files on the combined tree. At 763ba196a7207d9349d540cf51b216e6877df1cf on Linux x86_64 with one Julia thread, one BLAS thread and KLU 0.6.2 from nsiccha/KLU.jl at e97a101932d2ab172289f9d6f25814cb5ef84a22."
+        },
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.13.4",
+          "bounds": "forced",
+          "tests": [
+            "test/test_lu.jl"
+          ],
+          "result": "passed",
+          "detail": "384/384 assertions passed in the listed files on the combined tree. At 763ba196a7207d9349d540cf51b216e6877df1cf on Linux x86_64 with one Julia thread, one BLAS thread and KLU 0.6.2 from nsiccha/KLU.jl at e97a101932d2ab172289f9d6f25814cb5ef84a22."
         }
       ]
     },
@@ -206,6 +226,26 @@
           ],
           "result": "passed",
           "detail": "398/398 assertions passed at fd163980ecb6fe5b8e0d38335e5b5cd56e1cb178 on Linux x86_64, with one Julia thread and one BLAS thread. KLU 0.6.2 from nsiccha/KLU.jl at e97a101932d2ab172289f9d6f25814cb5ef84a22 was loaded."
+        },
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.10.12",
+          "bounds": "forced",
+          "tests": [
+            "test/test_klu.jl"
+          ],
+          "result": "passed",
+          "detail": "508/508 assertions passed in the listed files on the combined tree. At 763ba196a7207d9349d540cf51b216e6877df1cf on Linux x86_64 with one Julia thread, one BLAS thread and KLU 0.6.2 from nsiccha/KLU.jl at e97a101932d2ab172289f9d6f25814cb5ef84a22."
+        },
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.13.4",
+          "bounds": "forced",
+          "tests": [
+            "test/test_klu.jl"
+          ],
+          "result": "passed",
+          "detail": "508/508 assertions passed in the listed files on the combined tree. At 763ba196a7207d9349d540cf51b216e6877df1cf on Linux x86_64 with one Julia thread, one BLAS thread and KLU 0.6.2 from nsiccha/KLU.jl at e97a101932d2ab172289f9d6f25814cb5ef84a22."
         }
       ]
     },
@@ -215,7 +255,12 @@
       "title": "Validate sparse extraction and factor storage at public boundaries",
       "summary": "Invalid sparse patterns or indices can reach unchecked storage operations; aliased extraction buffers and complex dot products can produce incorrect results. Unsuccessful or incompatible CHOLMOD factors need validation before their storage is read. Empty, integer and extreme-scale tridiagonal factors also need safe recurrence arithmetic.",
       "repairs": [],
-      "upstream_refs": [],
+      "upstream_refs": [
+        {
+          "url": "https://github.com/timweiland/SelectedInversion.jl/pull/12",
+          "relation": "related"
+        }
+      ],
       "fix": {
         "branch": "dogfood",
         "commits": [
@@ -274,6 +319,36 @@
           ],
           "result": "passed",
           "detail": "396/396 assertions passed at fd163980ecb6fe5b8e0d38335e5b5cd56e1cb178 on Linux x86_64, with one Julia thread and one BLAS thread. KLU 0.6.2 from nsiccha/KLU.jl at e97a101932d2ab172289f9d6f25814cb5ef84a22 was loaded. Boundary 178, tridiagonal scaling 16, dot 14, extraction 80, simplicial 91 and LDLT support 17, all in one process."
+        },
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.10.12",
+          "bounds": "forced",
+          "tests": [
+            "test/test_boundary_contracts.jl",
+            "test/test_tridiagonal_scaling.jl",
+            "test/test_dot.jl",
+            "test/test_extract.jl",
+            "test/test_simplicial.jl",
+            "test/test_ldlt_support.jl"
+          ],
+          "result": "passed",
+          "detail": "396/396 assertions passed in the listed files on the combined tree. At 763ba196a7207d9349d540cf51b216e6877df1cf on Linux x86_64 with one Julia thread, one BLAS thread and KLU 0.6.2 from nsiccha/KLU.jl at e97a101932d2ab172289f9d6f25814cb5ef84a22."
+        },
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.13.4",
+          "bounds": "forced",
+          "tests": [
+            "test/test_boundary_contracts.jl",
+            "test/test_tridiagonal_scaling.jl",
+            "test/test_dot.jl",
+            "test/test_extract.jl",
+            "test/test_simplicial.jl",
+            "test/test_ldlt_support.jl"
+          ],
+          "result": "passed",
+          "detail": "396/396 assertions passed in the listed files on the combined tree. At 763ba196a7207d9349d540cf51b216e6877df1cf on Linux x86_64 with one Julia thread, one BLAS thread and KLU 0.6.2 from nsiccha/KLU.jl at e97a101932d2ab172289f9d6f25814cb5ef84a22."
         }
       ]
     },
@@ -283,7 +358,12 @@
       "title": "Reuse lower-factor buffers during KLU selected inversion",
       "summary": "Each repeated selected-inverse computation copied a temporary sparse transpose of the KLU lower factor into buffers the workspace already owned. Writing the transpose directly into those buffers avoids that allocation.",
       "repairs": [],
-      "upstream_refs": [],
+      "upstream_refs": [
+        {
+          "url": "https://github.com/timweiland/SelectedInversion.jl/pull/16",
+          "relation": "related"
+        }
+      ],
       "fix": {
         "branch": "dogfood",
         "commits": [
@@ -332,6 +412,26 @@
           ],
           "result": "passed",
           "detail": "398/398 assertions passed at fd163980ecb6fe5b8e0d38335e5b5cd56e1cb178 on Linux x86_64, with one Julia thread and one BLAS thread. KLU 0.6.2 from nsiccha/KLU.jl at e97a101932d2ab172289f9d6f25814cb5ef84a22 was loaded."
+        },
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.10.12",
+          "bounds": "forced",
+          "tests": [
+            "test/test_klu.jl"
+          ],
+          "result": "passed",
+          "detail": "508/508 assertions passed in the listed files on the combined tree. At 763ba196a7207d9349d540cf51b216e6877df1cf on Linux x86_64 with one Julia thread, one BLAS thread and KLU 0.6.2 from nsiccha/KLU.jl at e97a101932d2ab172289f9d6f25814cb5ef84a22."
+        },
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.13.4",
+          "bounds": "forced",
+          "tests": [
+            "test/test_klu.jl"
+          ],
+          "result": "passed",
+          "detail": "508/508 assertions passed in the listed files on the combined tree. At 763ba196a7207d9349d540cf51b216e6877df1cf on Linux x86_64 with one Julia thread, one BLAS thread and KLU 0.6.2 from nsiccha/KLU.jl at e97a101932d2ab172289f9d6f25814cb5ef84a22."
         }
       ]
     },
@@ -397,6 +497,208 @@
           ],
           "result": "passed",
           "detail": "384 UMFPACK and 398 KLU assertions passed at fd163980ecb6fe5b8e0d38335e5b5cd56e1cb178 on Linux x86_64, with one Julia thread and one BLAS thread. KLU 0.6.2 from nsiccha/KLU.jl at e97a101932d2ab172289f9d6f25814cb5ef84a22 was loaded."
+        },
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.10.12",
+          "bounds": "forced",
+          "tests": [
+            "test/test_lu.jl",
+            "test/test_klu.jl"
+          ],
+          "result": "passed",
+          "detail": "894/894 assertions passed in the listed files on the combined tree. At 763ba196a7207d9349d540cf51b216e6877df1cf on Linux x86_64 with one Julia thread, one BLAS thread and KLU 0.6.2 from nsiccha/KLU.jl at e97a101932d2ab172289f9d6f25814cb5ef84a22."
+        },
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.13.4",
+          "bounds": "forced",
+          "tests": [
+            "test/test_lu.jl",
+            "test/test_klu.jl"
+          ],
+          "result": "passed",
+          "detail": "892/892 assertions passed in the listed files on the combined tree. At 763ba196a7207d9349d540cf51b216e6877df1cf on Linux x86_64 with one Julia thread, one BLAS thread and KLU 0.6.2 from nsiccha/KLU.jl at e97a101932d2ab172289f9d6f25814cb5ef84a22."
+        }
+      ]
+    },
+    {
+      "id": "lu-subnormal-scales",
+      "role": "fix",
+      "title": "Keep representable selected inverse entries finite at tiny row scales",
+      "summary": "A subnormal row divisor can have an infinite reciprocal. Multiplying by that reciprocal can produce infinity for a finite entry or NaN for zero. Direct division preserves both cases.",
+      "repairs": [],
+      "upstream_refs": [
+        {
+          "url": "https://github.com/timweiland/SelectedInversion.jl/pull/16",
+          "relation": "related"
+        }
+      ],
+      "fix": {
+        "branch": "dogfood",
+        "commits": [
+          {
+            "sha": "1eb2f80e15dea3f61f2d8c36a5901a56b722e162",
+            "title": "Keep finite LU entries when a row scale has an infinite reciprocal",
+            "original": [
+              "1eb2f80e15dea3f61f2d8c36a5901a56b722e162"
+            ]
+          }
+        ],
+        "why_together": "The extraction change and the regression cases for UMFPACK and KLU can be applied directly on the LU proposal. The tests cover real and complex values, 32-bit and 64-bit indices and repeated factorization near the overflow threshold."
+      },
+      "depends_on": [
+        "klu-selected-inverse"
+      ],
+      "requires": [],
+      "validation": [
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.10.12",
+          "bounds": "forced",
+          "tests": [
+            "test/test_lu_reuse.jl"
+          ],
+          "result": "passed",
+          "detail": "460/460 assertions passed in the listed files on the combined tree. At 763ba196a7207d9349d540cf51b216e6877df1cf on Linux x86_64 with one Julia thread, one BLAS thread and KLU 0.6.2 from nsiccha/KLU.jl at e97a101932d2ab172289f9d6f25814cb5ef84a22."
+        },
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.13.4",
+          "bounds": "forced",
+          "tests": [
+            "test/test_lu_reuse.jl"
+          ],
+          "result": "passed",
+          "detail": "460/460 assertions passed in the listed files on the combined tree. At 763ba196a7207d9349d540cf51b216e6877df1cf on Linux x86_64 with one Julia thread, one BLAS thread and KLU 0.6.2 from nsiccha/KLU.jl at e97a101932d2ab172289f9d6f25814cb5ef84a22."
+        },
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.10.12",
+          "bounds": "forced",
+          "tests": [
+            "test/test_lu.jl",
+            "test/test_lu_reuse.jl"
+          ],
+          "result": "passed",
+          "detail": "634/634 assertions passed at this intermediate commit before the later changes. At 1eb2f80e15dea3f61f2d8c36a5901a56b722e162 on Linux x86_64 with one Julia thread, one BLAS thread and KLU 0.6.2 from nsiccha/KLU.jl at e97a101932d2ab172289f9d6f25814cb5ef84a22."
+        }
+      ]
+    },
+    {
+      "id": "klu-block-requests",
+      "role": "fix",
+      "title": "Avoid expanding KLU block couplings that the request cannot use",
+      "summary": "A diagonal request can make a sparse block triangular problem use quadratic storage. The reader now uses both permutations to decide whether any requested entry needs the upper coupling. It keeps that coupling when needed and treats lower block entries as known zeros.",
+      "repairs": [],
+      "upstream_refs": [
+        {
+          "url": "https://github.com/timweiland/SelectedInversion.jl/pull/16",
+          "relation": "related"
+        }
+      ],
+      "fix": {
+        "branch": "dogfood",
+        "commits": [
+          {
+            "sha": "e97cea04e3a084e19f2afc11a6238cfebc4cb2fe",
+            "title": "Skip KLU block coupling when no requested entry needs it",
+            "original": [
+              "e97cea04e3a084e19f2afc11a6238cfebc4cb2fe"
+            ]
+          }
+        ],
+        "why_together": "Block classification, symbolic preparation and numerical extraction must agree on structural zeros. This patch builds on the lower-factor buffers and uses the zero-source handling introduced by the scaling patch. Tests change the coupling direction and the permutations while reusing a workspace."
+      },
+      "depends_on": [
+        "klu-factor-buffer-reuse",
+        "lu-subnormal-scales"
+      ],
+      "requires": [],
+      "validation": [
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.10.12",
+          "bounds": "forced",
+          "tests": [
+            "test/test_klu.jl"
+          ],
+          "result": "passed",
+          "detail": "508/508 assertions passed in the listed files on the combined tree. At 763ba196a7207d9349d540cf51b216e6877df1cf on Linux x86_64 with one Julia thread, one BLAS thread and KLU 0.6.2 from nsiccha/KLU.jl at e97a101932d2ab172289f9d6f25814cb5ef84a22."
+        },
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.13.4",
+          "bounds": "forced",
+          "tests": [
+            "test/test_klu.jl"
+          ],
+          "result": "passed",
+          "detail": "508/508 assertions passed in the listed files on the combined tree. At 763ba196a7207d9349d540cf51b216e6877df1cf on Linux x86_64 with one Julia thread, one BLAS thread and KLU 0.6.2 from nsiccha/KLU.jl at e97a101932d2ab172289f9d6f25814cb5ef84a22."
+        },
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.10.12",
+          "bounds": "forced",
+          "tests": [
+            "test/test_klu.jl"
+          ],
+          "result": "passed",
+          "detail": "508/508 assertions passed at this intermediate commit before the later changes. At e97cea04e3a084e19f2afc11a6238cfebc4cb2fe on Linux x86_64 with one Julia thread, one BLAS thread and KLU 0.6.2 from nsiccha/KLU.jl at e97a101932d2ab172289f9d6f25814cb5ef84a22."
+        }
+      ]
+    },
+    {
+      "id": "lu-workspace-types",
+      "role": "fix",
+      "title": "Validate factor types before writing to a reused LU workspace",
+      "summary": "A change in factor value or index type now raises ArgumentError before the workspace or output changes. Compatible factors can switch between UMFPACK and KLU. A Boolean request with stored false values still selects those positions, including for a complex result.",
+      "repairs": [],
+      "upstream_refs": [
+        {
+          "url": "https://github.com/timweiland/SelectedInversion.jl/pull/16",
+          "relation": "related"
+        }
+      ],
+      "fix": {
+        "branch": "dogfood",
+        "commits": [
+          {
+            "sha": "763ba196a7207d9349d540cf51b216e6877df1cf",
+            "title": "Validate LU workspace types before reuse and document 0.2.3",
+            "original": [
+              "763ba196a7207d9349d540cf51b216e6877df1cf"
+            ]
+          }
+        ],
+        "why_together": "The type checks, recovery tests and runnable examples describe the same reuse contract. The tests extend the scale regression file. The version and changelog cover all three 0.2.3 changes, so apply the block selection change first for the complete release. The type checks themselves do not rely on that optimization."
+      },
+      "depends_on": [
+        "klu-block-requests"
+      ],
+      "requires": [],
+      "validation": [
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.10.12",
+          "bounds": "forced",
+          "tests": [
+            "test/test_lu_reuse.jl",
+            "test/changelog.jl"
+          ],
+          "result": "passed",
+          "detail": "464/464 assertions passed in the listed files on the combined tree. At 763ba196a7207d9349d540cf51b216e6877df1cf on Linux x86_64 with one Julia thread, one BLAS thread and KLU 0.6.2 from nsiccha/KLU.jl at e97a101932d2ab172289f9d6f25814cb5ef84a22."
+        },
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.13.4",
+          "bounds": "forced",
+          "tests": [
+            "test/test_lu_reuse.jl",
+            "test/changelog.jl"
+          ],
+          "result": "passed",
+          "detail": "464/464 assertions passed in the listed files on the combined tree. At 763ba196a7207d9349d540cf51b216e6877df1cf on Linux x86_64 with one Julia thread, one BLAS thread and KLU 0.6.2 from nsiccha/KLU.jl at e97a101932d2ab172289f9d6f25814cb5ef84a22."
         }
       ]
     }

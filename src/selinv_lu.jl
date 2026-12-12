@@ -8,7 +8,8 @@
 #
 #     A⁻¹[Q[j], P[i]] = X[j, i] * r[P[i]],
 #
-# where `r` holds the row multipliers. `X` follows from `X L = U⁻¹` and
+# where `r` denotes the row multipliers (applied as division when a reciprocal
+# would overflow). `X` follows from `X L = U⁻¹` and
 # `U X = L⁻¹` (scalar form of Algorithm 1 in Jacquelin, Lin & Yang, 2018,
 # https://arxiv.org/abs/1708.04539), processing k = n, …, 1:
 #
@@ -90,7 +91,6 @@ mutable struct LUSelInvWorkspace{Tv, Ti}
     B_colptr::Vector{Int}
     B_rowval::Vector{Int}
     B_src::Vector{Int}
-    row_multipliers::Vector{Float64}
     preparations::Int
 end
 
@@ -112,7 +112,7 @@ function _lu_workspace(F::Factorization, B::SparseMatrixCSC, ::Type{Tv}, ::Type{
         Int[], Tv[],
         Int[], Int[], Int[], Int[], Tv[],
         Vector{Int}(SparseArrays.getcolptr(B)), Vector{Int}(rowvals(B)), Int[],
-        Float64[], 0,
+        0,
     )
     _read_factors!(ws.factors, F)
     _prepare!(ws)
@@ -545,7 +545,6 @@ function _selinv_lu_numeric!(ws::LUSelInvWorkspace{Tv}) where {Tv}
             U_diag[k] = iszero(s) ? zero(Tv) : f.Ux[s]
         end
     end
-    _row_multipliers!(ws.row_multipliers, f)
     lo_colptr, lo_rowval = ws.lo_colptr, ws.lo_rowval
     up_rowptr, up_colval = ws.up_rowptr, ws.up_colval
     X = ws.X_val
@@ -675,12 +674,23 @@ function _selinv_lu_extract!(dest::SparseMatrixCSC, ws::LUSelInvWorkspace)
     nz = nonzeros(dest)
     X = ws.X_val
     src = ws.B_src
-    rm = ws.row_multipliers
+    f = ws.factors
+    divide = iszero(f.do_recip[])
     B_colptr = ws.B_colptr
     @inbounds for b in 1:ws.n
-        rb = rm[b]
-        for t in B_colptr[b]:(B_colptr[b + 1] - 1)
-            nz[t] = X[src[t]] * rb
+        scale = f.Rs[b]
+        entries = B_colptr[b]:(B_colptr[b + 1] - 1)
+        # A subnormal divisor can have an infinite reciprocal even when
+        # X / scale is finite. Avoid forming it, including for zero entries.
+        if divide && issubnormal(scale)
+            for t in entries
+                nz[t] = iszero(src[t]) ? zero(eltype(X)) : X[src[t]] / scale
+            end
+        else
+            multiplier = divide ? inv(scale) : scale
+            for t in entries
+                nz[t] = iszero(src[t]) ? zero(eltype(X)) : X[src[t]] * multiplier
+            end
         end
     end
     return dest

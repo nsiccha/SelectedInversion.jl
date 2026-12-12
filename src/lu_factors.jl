@@ -43,24 +43,6 @@ function _check_lu_factorization(F::Factorization)
     return n
 end
 
-"""
-    _row_multipliers!(r, f)
-
-Write the factors by which the factorization multiplied each row of `A`, i.e.
-`r[i]` such that `(r .* A)[P, Q] = L U`.
-"""
-function _row_multipliers!(r::Vector{Float64}, f::_LUFactors)
-    resize!(r, f.n)
-    if iszero(f.do_recip[])
-        @inbounds for i in 1:f.n
-            r[i] = inv(f.Rs[i])
-        end
-    else
-        copyto!(r, f.Rs)
-    end
-    return r
-end
-
 function _copy_zero_based!(dst::Vector{Ti}, src::AbstractVector) where {Ti}
     resize!(dst, length(src))
     @inbounds for t in eachindex(dst, src)

@@ -176,8 +176,7 @@ end
             SelectedInversion._LUFactors{Float64, Int}(), F,
         )
         @test iszero(factors.do_recip[])
-        r = SelectedInversion._row_multipliers!(Float64[], factors)
-        @test Matrix(F.L * F.U) ≈ (r .* Matrix(A))[F.p, F.q]
+        @test Matrix(F.L * F.U) ≈ (Matrix(A) ./ factors.Rs)[F.p, F.q]
         @test lu_dense_check(A, sparse(ones(Bool, 3, 3))) < 1.0e-12
         @test selinv_diag(F) ≈ diag(inv(Matrix(A)))
     end

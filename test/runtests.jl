@@ -13,6 +13,7 @@ include("test_boundary_contracts.jl")
 include("test_simplicial.jl")
 include("test_lu.jl")
 include("test_klu.jl")
+include("test_lu_reuse.jl")
 
 @testset "SelectedInversion.jl" begin
     @testset "Code quality (Aqua.jl)" begin

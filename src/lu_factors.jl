@@ -141,13 +141,14 @@ block diagonal, `F` holds the strictly block-upper part, and `Rs` divides the
 rows in permuted order) into `f`. Since `L` is block diagonal,
 `L * U + F == L * (U + L⁻¹F)` is the factorization of the permuted, scaled
 matrix without further pivoting, so `U + L⁻¹F` is stored as the upper factor.
+Pass `nothing` for `F` when only the diagonal blocks are needed.
 """
 function _set_factors!(
         f::_LUFactors{Tv, Ti}, L::SparseMatrixCSC, U::SparseMatrixCSC,
-        F::SparseMatrixCSC, p::AbstractVector, q::AbstractVector, Rs::AbstractVector,
+        F::Union{Nothing, SparseMatrixCSC}, p::AbstractVector, q::AbstractVector, Rs::AbstractVector,
     ) where {Tv, Ti}
     n = size(L, 1)
-    Ug = iszero(nnz(F)) ? U : U + _unit_lower_solve(L, F)
+    Ug = isnothing(F) || iszero(nnz(F)) ? U : U + _unit_lower_solve(L, F)
     f.n = n
     # Transpose into the owned factor buffers instead of allocating a second
     # copy of L on every read. Start with valid one-based CSC storage, then

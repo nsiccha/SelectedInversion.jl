@@ -4,7 +4,7 @@
 # The factors are read as `(R A)[P, Q] = L U` (see `lu_factors.jl`), with a row
 # scaling `R`, independent row and column permutations `P` and `Q`, `L` unit
 # lower and `U` upper triangular; KLU's block triangular form is folded into `U`
-# when it is read. With `M = (R A)[P, Q]` and `X = M⁻¹`,
+# when the request needs it. With `M = (R A)[P, Q]` and `X = M⁻¹`,
 #
 #     A⁻¹[Q[j], P[i]] = X[j, i] * r[P[i]],
 #
@@ -87,7 +87,7 @@ mutable struct LUSelInvWorkspace{Tv, Ti}
     up_colval::Vector{Int}
     X_val::Vector{Tv}
     # Requested pattern (original numbering) and, per stored entry, its source
-    # in X_val.
+    # in X_val. A zero source denotes a known structural zero.
     B_colptr::Vector{Int}
     B_rowval::Vector{Int}
     B_src::Vector{Int}
@@ -114,9 +114,23 @@ function _lu_workspace(F::Factorization, B::SparseMatrixCSC, ::Type{Tv}, ::Type{
         Vector{Int}(SparseArrays.getcolptr(B)), Vector{Int}(rowvals(B)), Int[],
         0,
     )
-    _read_factors!(ws.factors, F)
-    _prepare!(ws)
+    return _refresh_lu!(ws, F)
+end
+
+# The prepared pointer arrays are empty on construction. On reuse, equal
+# effective patterns and permutations preserve every structural zero, even
+# when the new factors come from a different solver.
+function _refresh_lu!(ws, F)
+    changed, zero_requests = _read_lu!(ws, F)
+    changed && _prepare!(ws, zero_requests)
     return ws
+end
+
+# Each reader reports whether symbolic preparation is needed and which
+# requests, if any, are zero by block structure.
+function _read_lu!(ws::LUSelInvWorkspace, F::_UmfpackLU)
+    _read_factors!(ws.factors, F)
+    return !_factor_structure_matches(ws), nothing
 end
 
 """
@@ -137,9 +151,10 @@ diagonal, and be real or complex.
 Only the entries of `A⁻¹` needed to obtain the requested ones are computed, using
 the sparse factors: no dense inverse is formed and no solve is performed per
 requested entry. The entries needed are the closure of the requested pattern
-under the selected-inversion recurrences; for a request that lies in the
-transposed pattern of `A` (for symmetric `A`, the pattern of `A` itself), this
-is the transposed pattern of `L + U`.
+under the selected-inversion recurrences. KLU can omit the coupling between
+diagonal blocks if no request is strictly above the block diagonal in the
+permuted inverse. Even an original diagonal entry can require that coupling
+when the row and column permutations differ.
 
 To repeat the computation for refactorizations of matrices with the same
 pattern, prepare an [`LUSelInvWorkspace`](@ref) once and call
@@ -190,8 +205,7 @@ function _selinv_lu!(dest::SparseMatrixCSC, ws::LUSelInvWorkspace, F::Factorizat
         DimensionMismatch("factorization has size $(size(F)), workspace has size $(size(ws))"),
     )
     _check_dest_pattern(dest, ws)
-    _read_factors!(ws.factors, F)
-    _factor_structure_matches(ws) || _prepare!(ws)
+    _refresh_lu!(ws, F)
     _selinv_lu_numeric!(ws)
     return _selinv_lu_extract!(dest, ws)
 end
@@ -235,7 +249,7 @@ end
 
 # ── Symbolic preparation ─────────────────────────────────────────────────────
 
-function _prepare!(ws::LUSelInvWorkspace{Tv}) where {Tv}
+function _prepare!(ws::LUSelInvWorkspace{Tv}, zero_requests) where {Tv}
     f = ws.factors
     n = ws.n
     for (dst, src) in (
@@ -253,9 +267,9 @@ function _prepare!(ws::LUSelInvWorkspace{Tv}) where {Tv}
         pinv[f.P[k] + 1] = k
         qinv[f.Q[k] + 1] = k
     end
-    req_lo_ptr, req_lo_idx, req_up_ptr, req_up_idx = _requested_entries(ws, pinv, qinv)
+    req_lo_ptr, req_lo_idx, req_up_ptr, req_up_idx = _requested_entries(ws, pinv, qinv, zero_requests)
     _closure!(ws, req_lo_ptr, req_lo_idx, req_up_ptr, req_up_idx)
-    _request_sources!(ws, pinv, qinv)
+    _request_sources!(ws, pinv, qinv, zero_requests)
     resize!(ws.X_val, length(ws.lo_rowval) + length(ws.up_colval) + n)
     ws.preparations += 1
     return ws
@@ -323,12 +337,13 @@ end
 # Requested entries of A⁻¹, as entries (r, c) of X: those below the diagonal
 # grouped by column c, those above grouped by row r. Diagonal entries of X are
 # always computed and need no record.
-function _requested_entries(ws::LUSelInvWorkspace, pinv, qinv)
+function _requested_entries(ws::LUSelInvWorkspace, pinv, qinv, zero_requests)
     n = ws.n
     lo_ptr = zeros(Int, n + 1)
     up_ptr = zeros(Int, n + 1)
     B_colptr, B_rowval = ws.B_colptr, ws.B_rowval
     @inbounds for b in 1:n, t in B_colptr[b]:(B_colptr[b + 1] - 1)
+        !isnothing(zero_requests) && zero_requests[t] && continue
         r, c = qinv[B_rowval[t]], pinv[b]
         if r > c
             lo_ptr[c + 1] += 1
@@ -346,6 +361,7 @@ function _requested_entries(ws::LUSelInvWorkspace, pinv, qinv)
     lo_next = lo_ptr[1:n]
     up_next = up_ptr[1:n]
     @inbounds for b in 1:n, t in B_colptr[b]:(B_colptr[b + 1] - 1)
+        !isnothing(zero_requests) && zero_requests[t] && continue
         r, c = qinv[B_rowval[t]], pinv[b]
         if r > c
             lo_idx[lo_next[c]] = r
@@ -474,7 +490,7 @@ function _closure!(ws::LUSelInvWorkspace, req_lo_ptr, req_lo_idx, req_up_ptr, re
 end
 
 # For each requested entry of A⁻¹, its source in X_val.
-function _request_sources!(ws::LUSelInvWorkspace, pinv, qinv)
+function _request_sources!(ws::LUSelInvWorkspace, pinv, qinv, zero_requests)
     n = ws.n
     nlo = length(ws.lo_rowval)
     nup = length(ws.up_colval)
@@ -482,7 +498,9 @@ function _request_sources!(ws::LUSelInvWorkspace, pinv, qinv)
     src = resize!(ws.B_src, length(B_rowval))
     @inbounds for b in 1:n, t in B_colptr[b]:(B_colptr[b + 1] - 1)
         r, c = qinv[B_rowval[t]], pinv[b]
-        src[t] = if r > c
+        src[t] = if !isnothing(zero_requests) && zero_requests[t]
+            0
+        elseif r > c
             _find_sorted(ws.lo_rowval, ws.lo_colptr[c], ws.lo_colptr[c + 1] - 1, r)
         elseif r < c
             nlo + _find_sorted(ws.up_colval, ws.up_rowptr[r], ws.up_rowptr[r + 1] - 1, c)

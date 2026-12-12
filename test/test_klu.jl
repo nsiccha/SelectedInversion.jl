@@ -103,14 +103,74 @@ end
             seen_coupled += F.nblocks > 1 && nnz(F.F) > 0
             E = inv(Matrix(A))
             n = size(A, 1)
-            # Requests inside and outside the transposed pattern of A reach the
-            # strictly block-upper part of the inverse, which needs F.
+            # Exercise the original pattern, the transposed pattern and the
+            # full inverse, which includes the strictly block-upper part.
             @test klu_relerr(selinv(F, A), E) < 1.0e-9
             @test klu_relerr(selinv(F, sparse(A')), E) < 1.0e-9
             @test klu_relerr(selinv(F, klu_full(n)), E) < 1.0e-9
             @test selinv_diag(F) ≈ diag(E)
         end
         @test seen_coupled >= 3
+    end
+
+    @testset "Block coupling follows the request in factor coordinates" begin
+        # inv([T I; 0 I]) = [inv(T) -inv(T); 0 I]. Expanding L⁻¹I or
+        # propagating requests for the lower zero block can cost O(m²).
+        for m in (8, 128, 256, 512)
+            T = spdiagm(-1 => -ones(m - 1), 0 => fill(4.0, m), 1 => -ones(m - 1))
+            D = spdiagm(ones(m))
+            O = spzeros(m, m)
+            A = [T D; O D]
+            K = klu(A)
+            @test K.nzoff == m
+            expected = selinv_diag(klu([T O; O D]))
+            @test selinv_diag(K) ≈ expected
+            for B in (spdiagm(zeros(2m)), sparse(transpose(A)))
+                ws = LUSelInvWorkspace(K, B)
+                Z = similar(B)
+                for _ in 1:2
+                    selinv!(Z, ws, K)
+                    @test diag(Z) ≈ expected
+                    @test all(i -> iszero(Z[m + i, i]), 1:m)
+                    @test length(ws.factors.Ux) == K.unz
+                    @test length(ws.X_val) <= 4m
+                    @test ws.preparations == 1
+                end
+            end
+            if m == 8
+                E = inv(Matrix(A))
+                B = sparse([1], [m + 1], [0.0], 2m, 2m)
+                @test !iszero(E[1, m + 1])
+                @test selinv(K, B)[1, m + 1] ≈ E[1, m + 1]
+            end
+        end
+
+        # The same original request alternates between an irrelevant coupling,
+        # a necessary one after permutation, and no coupling.
+        B = spdiagm(zeros(2))
+        A = sparse([1.0 1; 0 1])
+        P = sparse([0.0 1; 1 1])
+        ws = LUSelInvWorkspace(klu(A), B)
+        Z = similar(B)
+        for M in (A, P, sparse(1.0I, 2, 2), P, A)
+            K = klu(M)
+            @test diag(selinv!(Z, ws, K)) ≈ diag(inv(Matrix(M)))
+            @test length(ws.factors.Ux) == K.unz + (M === P)
+        end
+
+        # A stored zero below the blocks becomes a nonzero inverse entry
+        # when only the direction of the coupling changes.
+        B = sparse([2], [1], [0.0], 2, 2)
+        D = sparse(1.0I, 2, 2)
+        ws = LUSelInvWorkspace(klu(D), B)
+        Z = similar(B)
+        for M in (D, A, copy(transpose(A)), A, D)
+            K = klu(M)
+            for _ in 1:2
+                fill!(nonzeros(Z), -42)
+                @test nonzeros(selinv!(Z, ws, K)) == [inv(Matrix(M))[2, 1]]
+            end
+        end
     end
 
     @testset "Random unsymmetric matrices and row scaling" begin

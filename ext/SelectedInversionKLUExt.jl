@@ -7,7 +7,7 @@ module SelectedInversionKLUExt
 # into the `(R A)[P, Q] = L U` layout the LU selected inversion works on.
 
 using SelectedInversion
-using SelectedInversion: LUSelInvWorkspace, _LUFactors, _check_lu_factorization,
+using SelectedInversion: LUSelInvWorkspace, _check_lu_factorization,
     _lu_workspace, _selinv_lu, _selinv_lu!, _selinv_lu_diag, _set_factors!
 using KLU
 using SparseArrays
@@ -37,12 +37,43 @@ function _with_factor_lock(f, K::_KLUFactorization)
     end
 end
 
-function SelectedInversion._read_factors!(
-        f::_LUFactors{Tv, Ti}, K::_KLUFactorization{Tv, Ti},
-    ) where {Tv, Ti}
-    _check_lu_factorization(K)
+# The inverse of a block upper triangular matrix has the same diagonal
+# blocks as the inverse with the coupling removed, and zeros below them.
+# Its rows follow q, its columns p. Even a diagonal request in the original
+# numbering can therefore require the coupling.
+function _block_requests(ws, p, q, R, coupled)
+    length(R) <= 2 && return nothing
+    row_block = similar(q)
+    for b in 1:(length(R) - 1), k in R[b]:(R[b + 1] - 1)
+        row_block[q[k]] = b
+    end
+    zero_requests = falses(length(ws.B_rowval))
+    for b in 1:(length(R) - 1), k in R[b]:(R[b + 1] - 1)
+        col = p[k]
+        for t in ws.B_colptr[col]:(ws.B_colptr[col + 1] - 1)
+            row = row_block[ws.B_rowval[t]]
+            coupled && row < b && return nothing
+            zero_requests[t] = row != b
+        end
+    end
+    return zero_requests
+end
+
+function SelectedInversion._read_lu!(ws::LUSelInvWorkspace, K::_KLUFactorization)
     return _with_factor_lock(K) do
-        _set_factors!(f, K.L, K.U, K.F, K.p, K.q, K.Rs)
+        _check_lu_factorization(K)
+        p, q = K.p, K.q
+        coupled = !iszero(K.nzoff)
+        # With a coupling we must classify before choosing the upper factor.
+        # Otherwise defer copying the block boundaries until preparation.
+        zero_requests = coupled ? _block_requests(ws, p, q, K.R, true) : nothing
+        F = coupled && isnothing(zero_requests) ? K.F : nothing
+        _set_factors!(ws.factors, K.L, K.U, F, p, q, K.Rs)
+        changed = !SelectedInversion._factor_structure_matches(ws)
+        if changed && !coupled && K.nblocks > 1
+            zero_requests = _block_requests(ws, p, q, K.R, false)
+        end
+        return changed, zero_requests
     end
 end
 

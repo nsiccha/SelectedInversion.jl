@@ -64,12 +64,13 @@ function selinv_diag(F::LDLt{T, SymTridiagonal{T, Vector{T}}}; depermute = true)
 
     # Backward pass: compute diagonal of inverse (Kalman smoother-like)
     inv_diag = similar(mod_diag)
+    n == 0 && return inv_diag
     inv_diag[n] = 1 / mod_diag[n]
 
     @inbounds for i in (n - 1):-1:1
         # F.L[i+1, i] is exactly e[i] / mod_diag[i], so L[i+1, i]^2 = (e[i] / mod_diag[i])^2
         l_elem = F.L[i + 1, i]
-        inv_diag[i] = 1 / mod_diag[i] + (l_elem^2) * inv_diag[i + 1]
+        inv_diag[i] = 1 / mod_diag[i] + l_elem * (l_elem * inv_diag[i + 1])
     end
 
     return inv_diag
@@ -102,20 +103,24 @@ function selinv_diag(A::SymTridiagonal; depermute = true)
 
     # Forward pass: compute modified diagonal elements (Kalman filter-like)
     # This corresponds to computing the diagonal of the Cholesky factor
-    mod_diag = similar(d)
+    mod_diag = similar(d, typeof(inv(one(eltype(d)))))
+    n == 0 && return mod_diag
     mod_diag[1] = d[1]
 
     @inbounds for i in 2:n
-        mod_diag[i] = d[i] - e[i - 1]^2 / mod_diag[i - 1]
+        iszero(mod_diag[i - 1]) && throw(ZeroPivotException(i - 1))
+        mod_diag[i] = d[i] - (e[i - 1] / mod_diag[i - 1]) * e[i - 1]
     end
 
     # Backward pass: compute diagonal of inverse (Kalman smoother-like)
     # This efficiently computes the diagonal of A^{-1} using the forward pass results
-    inv_diag = similar(d)
+    iszero(mod_diag[n]) && throw(ZeroPivotException(n))
+    inv_diag = similar(mod_diag)
     inv_diag[n] = 1 / mod_diag[n]
 
     @inbounds for i in (n - 1):-1:1
-        inv_diag[i] = 1 / mod_diag[i] + (e[i]^2 / mod_diag[i]^2) * inv_diag[i + 1]
+        l_elem = e[i] / mod_diag[i]
+        inv_diag[i] = 1 / mod_diag[i] + l_elem * (l_elem * inv_diag[i + 1])
     end
 
     return inv_diag

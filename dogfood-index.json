@@ -10,7 +10,7 @@
     "ref": "main",
     "sha": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1"
   },
-  "prepared_at": "2026-12-12T15:05:52Z",
+  "prepared_at": "2026-12-20T11:53:50Z",
   "problems": [
     {
       "id": "umfpack-selected-inverse",
@@ -261,18 +261,23 @@
           "relation": "related"
         }
       ],
+      "draft": {
+        "title": "Silently wrong results or internal errors for edge-case inputs to `selinv_diag`, `selinv`, `selinv_extract!` and `dot`",
+        "body": "In SelectedInversion 0.2.2, several public functions do not check their input, and `selinv_diag` of a `SymTridiagonal` overflows for large or small entries. Each call below returns a wrong value, or fails with an unrelated internal error, where the correct value or a clear exception is expected. The cases are independent of each other. They are reported together because one script shows them all and one commit fixes them. They can be split into separate issues if that is easier to track.\n\n## Reproducer\n\n```julia\nusing SelectedInversion, SparseArrays, LinearAlgebra\n\n# Print what a call returns, or the type of the exception it throws.\nfunction try_call(label, f)\n    result = try\n        repr(f())\n    catch err\n        \"throws \" * string(nameof(typeof(err)))\n    end\n    println(rpad(label, 24), result)\nend\n\n# 1. selinv_diag(::SymTridiagonal). For s * [2 -1; -1 2] the exact answer is [2/(3s), 2/(3s)].\ntry_call(\"1a large entries\", () -> selinv_diag(SymTridiagonal([2.0e160, 2.0e160], [-1.0e160])))\ntry_call(\"1b small entries\", () -> selinv_diag(SymTridiagonal([2.0e-170, 2.0e-170], [-1.0e-170])))\ntry_call(\"1c integer entries\", () -> selinv_diag(SymTridiagonal([2, 2], [-1])))\ntry_call(\"1d empty matrix\", () -> selinv_diag(SymTridiagonal(Float64[], Float64[])))\ntry_call(\"1e singular matrix\", () -> selinv_diag(SymTridiagonal([1.0, 1.0], [1.0])))\n\n# 2. CHOLMOD factors that the selected inversion cannot use as they are.\nA = sparse(fill(0.01, 80, 80) + I)   # small, but CHOLMOD factors it supernodally\nAinv = inv(Matrix(A))\nfailed = cholesky(sparse([2.0 0; 0 -1]); check = false)   # issuccess(failed) == false\ntry_call(\"2a failed, simplicial\", () -> selinv_diag(failed))\ntry_call(\"2b failed, supernodal\", () -> selinv_diag(cholesky(-A; check = false))[1:2])\ntry_call(\"2c complex, max error\", () -> maximum(abs, Matrix(selinv(cholesky(complex(A)); depermute = true).Z) - Ainv))\n\n# 3. The supernodal selected inverse S of A (80 x 80, Matrix(S) ≈ inv(A)).\nS = selinv(A; depermute = true).Z\nB = sparse([1, 2], [1, 2], [0.0, 0.0], 80, 80)      # stored entries (1,1) and (2,2)\ndest = sparse([2, 1], [1, 2], [0.0, 0.0], 80, 80)   # stored entries (2,1) and (1,2)\ntry_call(\"3a other dest pattern\", () -> findnz(selinv_extract!(dest, S, B)))\nB81 = sparse([1, 81], [1, 81], [1.0, 1.0], 81, 81)\ntry_call(\"3b dot, 81 x 81\", () -> dot(S, B81))\ntry_call(\"3c extract, 81 x 81\", () -> size(selinv_extract(S, B81)))\nC = sparse([1, 3], [1, 2], [1.0 + 2.0im, 3.0 - 1.0im], 80, 80)\ntry_call(\"3d dot(C, S)\", () -> dot(C, S))\ntry_call(\"   dot(C, Matrix(S))\", () -> dot(C, Matrix(S)))\ntry_call(\"3e row 81 of 80\", () -> selinv(A).Z[81, 1])\n```\n\nOutput with SelectedInversion 0.2.2 from the General registry (the same tree as `main` at `f238bae`) on Julia 1.10.12, Linux x86_64:\n\n```\n1a large entries        [NaN, -0.0]\n1b small entries        [NaN, 5.0e169]\n1c integer entries      throws InexactError\n1d empty matrix         throws BoundsError\n1e singular matrix      [Inf, Inf]\n2a failed, simplicial   [0.4999999999999999, Inf]\n2b failed, supernodal   [0.0, 0.0]\n2c complex, max error   0.9944444444444449\n3a other dest pattern   ([2, 1], [1, 2], [0.9944444444444447, 0.9944444444444444])\n3b dot, 81 x 81         0.9944444444444447\n3c extract, 81 x 81     (80, 80)\n3d dot(C, S)            0.9777777777777781 + 1.994444444444445im\n   dot(C, Matrix(S))    0.9777777777777781 - 1.994444444444445im\n3e row 81 of 80         0.0\n```\n\nJulia 1.13.4 prints the same.\n\n## Expected\n\n- **1a, 1b:** `[6.67e-161, 6.67e-161]` and `[6.67e169, 6.67e169]`. `selinv_diag(::SymTridiagonal)` squares the off-diagonal entries. The squares overflow for entries above about 1e154 and underflow for entries below about 1e-154, although the results themselves are representable.\n- **1c:** `[0.667, 0.667]`. The work buffers take the integer element type of the input.\n- **1d:** an empty vector.\n- **1e:** an exception, because the matrix is singular.\n- **2a, 2b:** `PosDefException`, which `failed \\ ones(2)` throws. `cholesky(...; check = false)` returns a factor with `issuccess(F) == false`, and its incomplete storage is read as if the factorization had succeeded.\n- **2c:** an `ArgumentError`, or a correct complex result. The supernodal path reads the factor's values as `Float64` whatever the factor's element type is, so a complex factor gives a real matrix that is off by 0.99.\n- **3a:** an `ArgumentError`. `dest` does not have `B`'s pattern, which the docstring requires, and silently receives `S[1, 1]` and `S[2, 2]` at the positions `(2, 1)` and `(1, 2)`.\n- **3b, 3c:** `DimensionMismatch`, which `dot(Matrix(S), B81)` throws. The 81 x 81 pattern is silently cut down to 80 x 80.\n- **3d:** the complex conjugate, as in the line below it. `dot(B, S)` forwards to `dot(S, B)` unchanged.\n- **3e:** `BoundsError`. Without depermutation, a row index beyond the matrix reads as `0.0`.\n\nThree related calls are not in the script, because they read or write memory out of bounds:\n\n- `selinv(cholesky(SparseMatrixCSC{Float64, Int32}(A)))`. The supernodal path reads the factor's `Int32` index arrays as `Int64`, and so past their end. In five runs it threw an internal `BoundsError` twice and an internal `ArgumentError` three times. Expected is the same result as with `Int64` indices.\n- `selinv_extract!(dest, Z, B)` with a simplicial selected inverse `Z` (a `SparseMatrixCSC` or `Symmetric`), when `dest` stores fewer entries than `B`. The `@inbounds` loop writes past `nonzeros(dest)`; under `julia --check-bounds=yes` it throws `BoundsError`. Example: `selinv_extract!(spzeros(4, 4), sparse(2.0I, 4, 4), sparse([1, 2], [1, 2], [0.0, 0.0], 4, 4))`.\n- `dot(S, B)`, `selinv_extract(S, B)` and `selinv_extract_setup(S, B)` with a supernodal `S` that is not depermuted, when `B` has fewer columns than `S`. The `@inbounds` loops read past `B.colptr`; under `julia --check-bounds=yes` they throw `BoundsError`. Example: `dot(selinv(A).Z, spzeros(79, 79))`.\n\n## Fix\n\nOne commit based on `main` fixes all of the above and adds regression tests: https://github.com/nsiccha/SelectedInversion.jl/commit/428663760fd7ccfbf7e24819bfbce4f7f7851b5f (branch [`rebase/boundary-contracts`](https://github.com/nsiccha/SelectedInversion.jl/tree/rebase/boundary-contracts), 234 lines added and 24 removed in three source files and three test files).\n\n- Extraction and `dot` check sizes and the destination pattern before anything is written, `getindex` checks bounds, and `dot(B, S)` conjugates. `selinv_extract!` also copies its source first when `dest` aliases it.\n- A CHOLMOD factor is checked to be numeric and successful before its storage is read. Index arrays are read at their own width, so `Int32` factors work, and supernodal factors that are not `Float64` are rejected.\n- The tridiagonal recurrences divide before they multiply, so no intermediate square is formed. Integer input is promoted, an empty matrix gives an empty vector, and a zero pivot throws `ZeroPivotException`.\n\nWith that commit the script prints:\n\n```\n1a large entries        [6.666666666666667e-161, 6.666666666666667e-161]\n1b small entries        [6.666666666666668e169, 6.666666666666668e169]\n1c integer entries      [0.6666666666666666, 0.6666666666666666]\n1d empty matrix         Float64[]\n1e singular matrix      throws ZeroPivotException\n2a failed, simplicial   throws PosDefException\n2b failed, supernodal   throws PosDefException\n2c complex, max error   throws ArgumentError\n3a other dest pattern   throws ArgumentError\n3b dot, 81 x 81         throws DimensionMismatch\n3c extract, 81 x 81     throws DimensionMismatch\n3d dot(C, S)            0.9777777777777781 - 1.994444444444445im\n   dot(C, Matrix(S))    0.9777777777777781 - 1.994444444444445im\n3e row 81 of 80         throws BoundsError\n```\n\nThe commit's two new test files and the existing `test_dot.jl`, `test_extract.jl`, `test_ldlt_support.jl` and `test_simplicial.jl` pass with `--check-bounds=yes` on Julia 1.10.12 and 1.13.4 (394 assertions on each). The rest of the test suite and the documentation build were not run on it.\n",
+        "prepared_at": "2026-12-20T11:53:50Z"
+      },
       "fix": {
-        "branch": "dogfood",
+        "branch": "rebase/boundary-contracts",
         "commits": [
           {
-            "sha": "664f4324a406be5a6bc2c559547e8ac9219f69ff",
+            "sha": "428663760fd7ccfbf7e24819bfbce4f7f7851b5f",
             "title": "Validate sparse extraction, factor storage and tridiagonal scaling",
             "original": [
               "664f4324a406be5a6bc2c559547e8ac9219f69ff"
             ]
           }
         ],
-        "why_together": "The commit carries public input and storage validation, arithmetic corrections, and their focused regression tests. Its source tree is the exact tree used for the completed boundary audit."
+        "why_together": "One commit carries the input and storage validation, the arithmetic corrections and their regression tests. The prepared commit is the dogfood commit applied to upstream main without its one test set for the LU workspace, which upstream main does not have. The three source files are identical in both commits."
       },
       "depends_on": [],
       "requires": [],
@@ -349,6 +354,36 @@
           ],
           "result": "passed",
           "detail": "396/396 assertions passed in the listed files on the combined tree. At 763ba196a7207d9349d540cf51b216e6877df1cf on Linux x86_64 with one Julia thread, one BLAS thread and KLU 0.6.2 from nsiccha/KLU.jl at e97a101932d2ab172289f9d6f25814cb5ef84a22."
+        },
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.10.12",
+          "bounds": "forced",
+          "tests": [
+            "test/test_boundary_contracts.jl",
+            "test/test_tridiagonal_scaling.jl",
+            "test/test_dot.jl",
+            "test/test_extract.jl",
+            "test/test_ldlt_support.jl",
+            "test/test_simplicial.jl"
+          ],
+          "result": "passed",
+          "detail": "394/394 assertions passed in one process on the prepared commit 428663760fd7ccfbf7e24819bfbce4f7f7851b5f, which is this fix alone on upstream main. Linux x86_64, one Julia thread and one BLAS thread. The rest of the suite, the documentation build and performance were not run."
+        },
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.13.4",
+          "bounds": "forced",
+          "tests": [
+            "test/test_boundary_contracts.jl",
+            "test/test_tridiagonal_scaling.jl",
+            "test/test_dot.jl",
+            "test/test_extract.jl",
+            "test/test_ldlt_support.jl",
+            "test/test_simplicial.jl"
+          ],
+          "result": "passed",
+          "detail": "394/394 assertions passed in one process on the prepared commit 428663760fd7ccfbf7e24819bfbce4f7f7851b5f, which is this fix alone on upstream main. Linux x86_64, one Julia thread and one BLAS thread. The rest of the suite, the documentation build and performance were not run."
         }
       ]
     },

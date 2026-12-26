@@ -3,14 +3,14 @@
   "line": {
     "repo": "nsiccha/SelectedInversion.jl",
     "ref": "dogfood",
-    "sha": "763ba196a7207d9349d540cf51b216e6877df1cf"
+    "sha": "ca0e9a2bf365e3783277085d02fa1171ad2fdc1e"
   },
   "upstream": {
     "repo": "timweiland/SelectedInversion.jl",
     "ref": "main",
     "sha": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1"
   },
-  "prepared_at": "2026-12-20T11:53:50Z",
+  "prepared_at": "2026-12-26T14:21:25Z",
   "problems": [
     {
       "id": "umfpack-selected-inverse",
@@ -734,6 +734,236 @@
           ],
           "result": "passed",
           "detail": "464/464 assertions passed in the listed files on the combined tree. At 763ba196a7207d9349d540cf51b216e6877df1cf on Linux x86_64 with one Julia thread, one BLAS thread and KLU 0.6.2 from nsiccha/KLU.jl at e97a101932d2ab172289f9d6f25814cb5ef84a22."
+        }
+      ]
+    },
+    {
+      "id": "tridiagonal-final-pivot",
+      "role": "fix",
+      "title": "Reject a zero final pivot in a tridiagonal factor",
+      "summary": "The singular matrix in case 1e of the boundary draft also gives infinite entries when passed through ldlt. Julia can return a factor with a zero final pivot. The matrix and factor methods of selinv_diag now share the backward pass and both throw ZeroPivotException.",
+      "repairs": [],
+      "upstream_refs": [],
+      "fix": {
+        "branch": "dogfood",
+        "commits": [
+          {
+            "sha": "55a904aa1dc9459c2061c9d47342e8d2049b2d5e",
+            "title": "Reject a zero final pivot in selinv_diag for tridiagonal LDLt factors",
+            "original": [
+              "55a904aa1dc9459c2061c9d47342e8d2049b2d5e"
+            ]
+          }
+        ],
+        "why_together": "Apply this change after the standalone boundary fix at 4286637. It extends the tridiagonal scaling tests with one- and two-element singular inputs and only changes the tridiagonal implementation and its tests. It needs neither LU solver."
+      },
+      "depends_on": [
+        "sparse-inverse-boundary-contracts"
+      ],
+      "requires": [],
+      "validation": [
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.10.14",
+          "bounds": "forced",
+          "tests": [
+            "test/test_ldlt_support.jl",
+            "test/test_tridiagonal_scaling.jl"
+          ],
+          "result": "passed",
+          "detail": "36 checks passed with the boundary and final pivot fixes alone on upstream main, without the LU changes. Tree 8313f30aff33d6dfb71285ccebddead9255eb586."
+        },
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.10.12",
+          "bounds": "forced",
+          "tests": [
+            "test/changelog.jl",
+            "test/test_ldlt_support.jl",
+            "test/test_tridiagonal_scaling.jl",
+            "test/test_dot.jl",
+            "test/test_extract.jl",
+            "test/test_boundary_contracts.jl",
+            "test/test_simplicial.jl",
+            "test/test_lu_solvers.jl",
+            "test/test_lu.jl",
+            "test/test_klu.jl",
+            "test/test_lu_reuse.jl"
+          ],
+          "result": "passed",
+          "detail": "1,844 checks passed on the same source and test tree as 7d731668f785b3d52ef08f125b729b241db4b3a6 with KLU 0.6.2 at e97a101932d2ab172289f9d6f25814cb5ef84a22. The simplicial tests passed separately after loading the helpers from test/utils.jl."
+        },
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.13.5",
+          "bounds": "forced",
+          "tests": [
+            "test/changelog.jl",
+            "test/test_ldlt_support.jl",
+            "test/test_tridiagonal_scaling.jl",
+            "test/test_dot.jl",
+            "test/test_extract.jl",
+            "test/test_boundary_contracts.jl",
+            "test/test_simplicial.jl",
+            "test/test_lu_solvers.jl"
+          ],
+          "result": "passed",
+          "detail": "731 checks passed on 7d731668f785b3d52ef08f125b729b241db4b3a6 before test_lu.jl reported two preparation count failures. See umfpack-reuse-test for the cause and the corrected test."
+        },
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.13.5",
+          "bounds": "forced",
+          "tests": [
+            "test/test_klu.jl",
+            "test/test_lu_reuse.jl"
+          ],
+          "result": "passed",
+          "detail": "828 checks passed on 7d731668f785b3d52ef08f125b729b241db4b3a6 with KLU 0.6.2."
+        }
+      ]
+    },
+    {
+      "id": "lu-interrupted-preparation",
+      "role": "fix",
+      "title": "Rebuild an LU workspace after interrupted preparation",
+      "summary": "If selinv! was interrupted while rebuilding a workspace, the next call could trust incomplete data and silently return wrong entries. Preparation now clears the saved structure first and records it only after the new data is complete. This affects the LU proposal in draft pull request #16.",
+      "repairs": [],
+      "upstream_refs": [
+        {
+          "url": "https://github.com/timweiland/SelectedInversion.jl/pull/16",
+          "relation": "related"
+        }
+      ],
+      "fix": {
+        "branch": "dogfood",
+        "commits": [
+          {
+            "sha": "7d731668f785b3d52ef08f125b729b241db4b3a6",
+            "title": "Rebuild interrupted LU workspaces and share triangular recurrences in 0.2.4",
+            "original": [
+              "7d731668f785b3d52ef08f125b729b241db4b3a6"
+            ]
+          }
+        ],
+        "why_together": "The fix, the common lower and upper triangle routines and the interruption tests share one workspace layout. Apply after the symbolic preparation and workspace type changes. The destination check also uses the boundary fix. The version and changelog cover the final pivot correction too. The standalone boundary prerequisite omits one LU-only test set that remains on dogfood."
+      },
+      "depends_on": [
+        "lu-symbolic-preparation",
+        "lu-workspace-types",
+        "tridiagonal-final-pivot"
+      ],
+      "requires": [],
+      "validation": [
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.10.12",
+          "bounds": "forced",
+          "tests": [
+            "test/changelog.jl",
+            "test/test_ldlt_support.jl",
+            "test/test_tridiagonal_scaling.jl",
+            "test/test_dot.jl",
+            "test/test_extract.jl",
+            "test/test_boundary_contracts.jl",
+            "test/test_simplicial.jl",
+            "test/test_lu_solvers.jl",
+            "test/test_lu.jl",
+            "test/test_klu.jl",
+            "test/test_lu_reuse.jl"
+          ],
+          "result": "passed",
+          "detail": "1,844 checks passed on the same source and test tree as 7d731668f785b3d52ef08f125b729b241db4b3a6 with KLU 0.6.2 at e97a101932d2ab172289f9d6f25814cb5ef84a22. The simplicial tests passed separately after loading the helpers from test/utils.jl."
+        },
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.13.5",
+          "bounds": "forced",
+          "tests": [
+            "test/changelog.jl",
+            "test/test_ldlt_support.jl",
+            "test/test_tridiagonal_scaling.jl",
+            "test/test_dot.jl",
+            "test/test_extract.jl",
+            "test/test_boundary_contracts.jl",
+            "test/test_simplicial.jl",
+            "test/test_lu_solvers.jl"
+          ],
+          "result": "passed",
+          "detail": "731 checks passed on 7d731668f785b3d52ef08f125b729b241db4b3a6 before test_lu.jl reported two preparation count failures. See umfpack-reuse-test for the cause and the corrected test."
+        },
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.13.5",
+          "bounds": "forced",
+          "tests": [
+            "test/test_klu.jl",
+            "test/test_lu_reuse.jl"
+          ],
+          "result": "passed",
+          "detail": "828 checks passed on 7d731668f785b3d52ef08f125b729b241db4b3a6 with KLU 0.6.2."
+        }
+      ]
+    },
+    {
+      "id": "umfpack-reuse-test",
+      "role": "regression",
+      "title": "Keep factor patterns stable in the UMFPACK workspace reuse test",
+      "summary": "On Julia 1.13.5 a small change to a seeded random matrix altered the stored pattern of U. The test now starts with a diagonally dominant tridiagonal matrix. The first update preserves both factor patterns and the next update forces a pivot change.",
+      "repairs": [],
+      "upstream_refs": [
+        {
+          "url": "https://github.com/timweiland/SelectedInversion.jl/pull/16",
+          "relation": "related"
+        }
+      ],
+      "fix": {
+        "branch": "dogfood",
+        "commits": [
+          {
+            "sha": "ca0e9a2bf365e3783277085d02fa1171ad2fdc1e",
+            "title": "Stabilize the UMFPACK workspace reuse test across Julia versions",
+            "original": [
+              "ca0e9a2bf365e3783277085d02fa1171ad2fdc1e"
+            ]
+          }
+        ],
+        "why_together": "This changes only the test input in the UMFPACK proposal. It preserves the numerical, allocation and preparation count checks and can be applied without the KLU changes."
+      },
+      "depends_on": [
+        "umfpack-selected-inverse"
+      ],
+      "requires": [],
+      "validation": [
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.13.5",
+          "bounds": "forced",
+          "tests": [
+            "test/test_lu.jl"
+          ],
+          "result": "failed",
+          "detail": "On 7d731668f785b3d52ef08f125b729b241db4b3a6, 281 checks passed and two failed. The counts were 2 and 3 instead of 1 and 2. A probe on both 0.2.3 and 0.2.4 showed that U grew from 232 to 233 entries with unchanged permutations. Rebuilding the workspace was correct."
+        },
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.13.5",
+          "bounds": "forced",
+          "tests": [
+            "test/test_lu.jl"
+          ],
+          "result": "passed",
+          "detail": "283 checks passed on ca0e9a2bf365e3783277085d02fa1171ad2fdc1e."
+        },
+        {
+          "base": "f238bae2b4787b64d4adf1bfa4c020e23834a3f1",
+          "julia": "1.10.12",
+          "bounds": "forced",
+          "tests": [
+            "test/test_lu.jl"
+          ],
+          "result": "passed",
+          "detail": "285 checks passed on ca0e9a2bf365e3783277085d02fa1171ad2fdc1e."
         }
       ]
     }

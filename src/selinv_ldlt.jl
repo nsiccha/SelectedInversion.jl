@@ -46,6 +46,8 @@ end
 
 Optimized diagonal computation for LDLt factorizations of SymTridiagonal matrices.
 Leverages precomputed D and L factors to skip the forward pass entirely.
+Throws `ZeroPivotException` if the last pivot is zero, that is, if the matrix is
+singular: `ldlt` itself only rejects earlier zero pivots.
 
 # Arguments
 - `F::LDLt`: LDLt factorization of a SymTridiagonal matrix
@@ -57,22 +59,25 @@ Leverages precomputed D and L factors to skip the forward pass entirely.
 A vector containing the diagonal entries of the selected inverse.
 """
 function selinv_diag(F::LDLt{T, SymTridiagonal{T, Vector{T}}}; depermute = true) where {T}
-    n = size(F, 1)
+    # The factors are precomputed, so no forward pass is needed.
+    return _tridiagonal_inverse_diag(i -> F.L[i + 1, i], diag(F.D))
+end
 
-    # Extract precomputed factors - no forward pass needed!
-    mod_diag = diag(F.D)  # This is our computed mod_diag from Kalman approach
-
-    # Backward pass: compute diagonal of inverse (Kalman smoother-like)
-    inv_diag = similar(mod_diag)
+# Diagonal of inv(L * Diagonal(D) * L') for unit lower bidiagonal L with
+# subdiagonal entries l(i) = L[i + 1, i]: the backward pass (Kalman
+# smoother-like) shared by the matrix and factorization methods. An unpivoted
+# factorization stops at a zero pivot before the last one, so only the last
+# pivot can still be zero here.
+function _tridiagonal_inverse_diag(l, D::AbstractVector)
+    inv_diag = similar(D)
+    n = length(D)
     n == 0 && return inv_diag
-    inv_diag[n] = 1 / mod_diag[n]
-
+    iszero(D[n]) && throw(ZeroPivotException(n))
+    inv_diag[n] = 1 / D[n]
     @inbounds for i in (n - 1):-1:1
-        # F.L[i+1, i] is exactly e[i] / mod_diag[i], so L[i+1, i]^2 = (e[i] / mod_diag[i])^2
-        l_elem = F.L[i + 1, i]
-        inv_diag[i] = 1 / mod_diag[i] + l_elem * (l_elem * inv_diag[i + 1])
+        l_elem = l(i)
+        inv_diag[i] = 1 / D[i] + l_elem * (l_elem * inv_diag[i + 1])
     end
-
     return inv_diag
 end
 
@@ -112,18 +117,7 @@ function selinv_diag(A::SymTridiagonal; depermute = true)
         mod_diag[i] = d[i] - (e[i - 1] / mod_diag[i - 1]) * e[i - 1]
     end
 
-    # Backward pass: compute diagonal of inverse (Kalman smoother-like)
-    # This efficiently computes the diagonal of A^{-1} using the forward pass results
-    iszero(mod_diag[n]) && throw(ZeroPivotException(n))
-    inv_diag = similar(mod_diag)
-    inv_diag[n] = 1 / mod_diag[n]
-
-    @inbounds for i in (n - 1):-1:1
-        l_elem = e[i] / mod_diag[i]
-        inv_diag[i] = 1 / mod_diag[i] + l_elem * (l_elem * inv_diag[i + 1])
-    end
-
-    return inv_diag
+    return _tridiagonal_inverse_diag(i -> e[i] / mod_diag[i], mod_diag)
 end
 
 """

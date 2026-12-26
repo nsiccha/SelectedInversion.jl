@@ -26,5 +26,9 @@ using SelectedInversion, LinearAlgebra
 
     # Like unpivoted ldlt, reject a zero leading pivot even if A is invertible.
     @test_throws ZeroPivotException selinv_diag(SymTridiagonal([0.0, 1.0], [1.0]))
-    @test_throws ZeroPivotException selinv_diag(SymTridiagonal([1.0, 1.0], [1.0]))
+    # ldlt itself accepts a zero last pivot; the diagonal of the inverse does not.
+    for A in (SymTridiagonal([1.0, 1.0], [1.0]), SymTridiagonal([0.0], Float64[]))
+        @test_throws ZeroPivotException selinv_diag(A)
+        @test_throws ZeroPivotException selinv_diag(ldlt(A))
+    end
 end

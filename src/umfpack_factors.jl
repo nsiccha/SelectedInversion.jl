@@ -47,7 +47,6 @@ for (Tv, Ti, lunz, getnum) in (
             status = _LSS.$lunz(f.lnz, f.unz, f.nrow, f.ncol, f.nzud, F.numeric)
             status == 0 || error("UMFPACK get_lunz failed with status $status")
             lnz, unz = Int(f.lnz[]), Int(f.unz[])
-            f.n = n
             resize!(f.Lp, n + 1)
             resize!(f.Lj, lnz)
             resize!(f.Lx, lnz)

@@ -9,8 +9,7 @@ triangular by columns, each possibly storing its diagonal. `R` is the row
 scaling, indexed by the rows of `A`: multiplication by `Rs` when `do_recip` is
 nonzero and division otherwise. The buffers are reused across reads.
 """
-mutable struct _LUFactors{Tv, Ti}
-    n::Int
+struct _LUFactors{Tv, Ti}
     Lp::Vector{Ti}
     Lj::Vector{Ti}
     Lx::Vector{Tv}
@@ -30,11 +29,14 @@ end
 
 function _LUFactors{Tv, Ti}() where {Tv, Ti}
     return _LUFactors{Tv, Ti}(
-        0, Ti[], Ti[], Tv[], Ti[], Ti[], Tv[], Ti[], Ti[], Float64[],
+        Ti[], Ti[], Tv[], Ti[], Ti[], Tv[], Ti[], Ti[], Float64[],
         Ref(zero(Ti)), Ref(zero(Ti)), Ref(zero(Ti)), Ref(zero(Ti)), Ref(zero(Ti)),
         Ref(zero(Ti)),
     )
 end
+
+# The arrays that determine the symbolic phase: factor patterns and permutations.
+_factor_structure(f::_LUFactors) = (f.Lp, f.Lj, f.Up, f.Ui, f.P, f.Q)
 
 function _check_lu_factorization(F::Factorization)
     m, n = size(F)
@@ -149,7 +151,6 @@ function _set_factors!(
     ) where {Tv, Ti}
     n = size(L, 1)
     Ug = isnothing(F) || iszero(nnz(F)) ? U : U + _unit_lower_solve(L, F)
-    f.n = n
     # Transpose into the owned factor buffers instead of allocating a second
     # copy of L on every read. Start with valid one-based CSC storage, then
     # convert the completed transpose to the native zero-based row layout.

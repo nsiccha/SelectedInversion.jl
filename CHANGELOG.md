@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.4
+
+- `selinv_diag` of an `ldlt` factorization of a singular `SymTridiagonal`
+  matrix throws `ZeroPivotException`, as the matrix method and CHOLMOD factors
+  already do. It used to return `Inf` or `NaN` entries.
+- If building an `LUSelInvWorkspace`'s symbolic structure is interrupted during
+  `selinv!`, the next call builds it again. It used to treat the incomplete
+  structure as valid and could return wrong entries.
+
 ## 0.2.3
 
 - LU selected inversion now divides by subnormal row scales directly when

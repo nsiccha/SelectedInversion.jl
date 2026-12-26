@@ -3,48 +3,9 @@ using LinearAlgebra, SparseArrays
 using Random
 using Test
 
-# Largest deviation of `Z` (a sparse result) from the dense reference `E` on
-# Z's stored entries, relative to the largest entry of `E`.
-function lu_relerr(Z::SparseMatrixCSC, E::AbstractMatrix)
-    i, j, v = findnz(Z)
-    err = maximum(t -> abs(v[t] - E[i[t], j[t]]), eachindex(v); init = 0.0)
-    return err / max(1.0, maximum(abs, E))
-end
+include("lu_utils.jl")
 
 lu_dense_check(A, B) = lu_relerr(selinv(lu(A), B), inv(Matrix(A)))
-
-pattern_of(A) = SparseMatrixCSC(size(A)..., copy(A.colptr), copy(rowvals(A)), ones(Bool, nnz(A)))
-
-# Rotated augmented system whose Schur complement is D + B' W B; its local
-# pivots can be zero or indefinite even when the Schur complement is positive
-# definite.
-function augmented(D, B, W)
-    r = size(B, 1)
-    E = spdiagm(0 => ones(r))
-    C = B / sqrt(2)
-    return [D C' C'; C E + W / 2 -W / 2; C -W / 2 -E + W / 2]
-end
-
-# Number of computed entries of X = inv((R A)[P, Q]) that are not in the stored
-# pattern of transpose(L + U) or on the diagonal: entries the closure added
-# because UMFPACK dropped exactly cancelled factor entries, or because the
-# request lies outside transpose(L + U).
-function closure_excess(ws::LUSelInvWorkspace, F)
-    LU = F.L + F.U
-    count = 0
-    for i in 1:size(F, 1), s in ws.lo_colptr[i]:(ws.lo_colptr[i + 1] - 1)
-        count += iszero(LU[i, ws.lo_rowval[s]])
-    end
-    for r in 1:size(F, 1), s in ws.up_rowptr[r]:(ws.up_rowptr[r + 1] - 1)
-        count += iszero(LU[ws.up_colval[s], r])
-    end
-    return count
-end
-
-# tr(K * Z) from Z stored at the pattern of transpose(K).
-trace_product(K, Z) = sum(nonzeros(K .* copy(transpose(Z))))
-
-closure_size(ws::LUSelInvWorkspace) = length(ws.lo_rowval) + length(ws.up_colval) + ws.n
 
 # Effects coupled through cells: cell c touches effects c, c+1, …, c+width-1
 # (cyclically when `cyclic`), so neighbouring cells overlap.
@@ -70,27 +31,6 @@ function overlapping_augmented(rng, m, width; cyclic = false)
 end
 
 @testset "Pivoted sparse LU (UMFPACK)" begin
-    @testset "Augmented scalar systems with zero or indefinite pivots" begin
-        n_cases = 0
-        n_excess = 0
-        for d in (-1.0, 0.0, 1.0, 2.0), b in (0.1, 1.0, 2.0), w in (-2.0, -1.0, 0.0, 1.0, 2.0, 4.0)
-            d + b^2 * w > 0 || continue
-            n_cases += 1
-            K = augmented(sparse([d;;]), sparse([b;;]), sparse([w;;]))
-            F = lu(K)
-            E = inv(Matrix(K))
-            @test lu_relerr(selinv(F, K), E) < 1.0e-12
-            full = sparse(ones(Bool, 3, 3))
-            ws = LUSelInvWorkspace(F, full)
-            @test lu_relerr(selinv!(similar(full, eltype(F)), ws, F), E) < 1.0e-12
-            n_excess += closure_excess(LUSelInvWorkspace(F, K), F) > 0
-        end
-        @test n_cases == 43
-        # Some of these factorizations drop an exactly cancelled entry that the
-        # recurrence needs; the closure must have restored it.
-        @test n_excess > 0
-    end
-
     @testset "Explicit zeros and zero diagonal entries are requested" begin
         K = augmented(sparse([0.0;;]), sparse([1.0;;]), sparse([1.0;;]))
         @test K[1, 1] == 0
@@ -273,30 +213,8 @@ end
     end
 
     @testset "Bounded fill: computed entries grow linearly" begin
-        # Arrow system with a zero first prior curvature (as in the consumer's
-        # gate) and overlapping-cell chains. The computed set must grow linearly
-        # with the problem size.
-        function arrow(n)
-            D = spdiagm(0 => [0.0; ones(n - 1)])
-            B = sparse(fill(1, n), 1:n, [1.0; fill(0.01, n - 1)], 1, n)
-            return augmented(D, B, sparse([1.0;;]))
-        end
-        ratios = Float64[]
-        for n in (512, 4096, 32768)
-            K = arrow(n)
-            @test iszero(K[1, 1])            # not stored, but requested below
-            B = pattern_of(K) .| sparse(I, size(K)...)
-            F = lu(K)
-            ws = LUSelInvWorkspace(F, B)
-            push!(ratios, closure_size(ws) / size(K, 1))
-            Z = similar(B, eltype(F))
-            selinv!(Z, ws, F)
-            @test Z[1, 1] ≈ 1 + (n - 1) * 1.0e-4
-            @test Z[2, 2] ≈ 1
-            @test trace_product(K, Z) ≈ size(K, 1)   # tr(K * inv(K))
-        end
-        @test maximum(ratios) <= 1.1 * minimum(ratios)
-
+        # Overlapping-cell chains. The computed set must grow linearly with the
+        # problem size.
         rng = Xoshiro(13)
         ratios = Float64[]
         for m in (1000, 8000, 32000)

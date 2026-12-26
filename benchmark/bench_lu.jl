@@ -64,7 +64,7 @@ function bench(family, factorize, n; reps = 5)
     t_one, b_one = best(() -> selinv(F, B), reps)
     t_re, b_re = best(() -> selinv!(dest, ws, F), reps)
     t_fac, _ = best(() -> refactor!(F, K), reps)
-    computed = length(ws.lo_rowval) + length(ws.up_colval) + ws.n
+    computed = length(ws.X_val)
     return (;
         family = nameof(family), factorize = nameof(factorize), n, size = size(K, 1),
         computed, requested = nnz(B), oneshot_s = t_one, oneshot_bytes = b_one,

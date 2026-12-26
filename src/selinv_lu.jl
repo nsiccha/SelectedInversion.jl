@@ -38,6 +38,28 @@
 
 export LUSelInvWorkspace, selinv!
 
+# Pattern of a strict triangle. Segment k holds the sorted indices greater than
+# k: the rows of column k of a lower triangle, or the columns of row k of an
+# upper triangle. In this form the recurrences and closure rules for the two
+# triangles of X are mirror images, so one routine serves both.
+struct _StrictTriangle
+    ptr::Vector{Int}
+    idx::Vector{Int}
+end
+
+_StrictTriangle() = _StrictTriangle(Int[], Int[])
+
+@inline _segment(T::_StrictTriangle, k) = @inbounds T.ptr[k]:(T.ptr[k + 1] - 1)
+
+# Strict triangle of L or U; src[t] indexes the native storage of its values.
+struct _FactorTriangle{Tv}
+    pattern::_StrictTriangle
+    src::Vector{Int}
+    val::Vector{Tv}
+end
+
+_FactorTriangle{Tv}() where {Tv} = _FactorTriangle{Tv}(_StrictTriangle(), Int[], Tv[])
+
 """
     LUSelInvWorkspace(F, B::SparseMatrixCSC)
 
@@ -60,39 +82,24 @@ A workspace is not safe for concurrent use. Give each task or thread its own
 workspace.
 """
 mutable struct LUSelInvWorkspace{Tv, Ti}
-    n::Int
-    factors::_LUFactors{Tv, Ti}
-    # Factor structure the workspace was prepared for (UMFPACK layout, 0-based).
-    prepared_Lp::Vector{Ti}
-    prepared_Lj::Vector{Ti}
-    prepared_Up::Vector{Ti}
-    prepared_Ui::Vector{Ti}
-    prepared_P::Vector{Ti}
-    prepared_Q::Vector{Ti}
-    # Strictly lower part of L by columns; L_src[t] indexes the native row storage.
-    L_colptr::Vector{Int}
-    L_rowval::Vector{Int}
-    L_src::Vector{Int}
-    L_val::Vector{Tv}
-    # Strictly upper part of U by rows; U_src[t] indexes the native column storage.
-    U_rowptr::Vector{Int}
-    U_colval::Vector{Int}
-    U_src::Vector{Int}
-    U_val::Vector{Tv}
-    U_diag_src::Vector{Int}
-    U_diag::Vector{Tv}
-    # Computed entries of X: strictly lower part by columns, strictly upper part
-    # by rows. Values are stored in `X_val` as [lower; upper; diagonal].
-    lo_colptr::Vector{Int}
-    lo_rowval::Vector{Int}
-    up_rowptr::Vector{Int}
-    up_colval::Vector{Int}
-    X_val::Vector{Tv}
+    const n::Int
+    const factors::_LUFactors{Tv, Ti}
+    # Copy of the `_factor_structure` the symbolic data below belongs to; its
+    # first array is empty while there is none.
+    const prepared::NTuple{6, Vector{Ti}}
+    const L::_FactorTriangle{Tv}
+    const U::_FactorTriangle{Tv}
+    const U_diag_src::Vector{Int}
+    # Computed entries of X. Values are stored in `X_val` as
+    # [lower; upper; diagonal].
+    const lo::_StrictTriangle
+    const up::_StrictTriangle
+    const X_val::Vector{Tv}
     # Requested pattern (original numbering) and, per stored entry, its source
     # in X_val. A zero source denotes a known structural zero.
-    B_colptr::Vector{Int}
-    B_rowval::Vector{Int}
-    B_src::Vector{Int}
+    const B_colptr::Vector{Int}
+    const B_rowval::Vector{Int}
+    const B_src::Vector{Int}
     preparations::Int
 end
 
@@ -108,21 +115,17 @@ function _lu_workspace(F::Factorization, B::SparseMatrixCSC)
         DimensionMismatch("requested pattern has size $(size(B)), factorization has size $(size(F))"),
     )
     ws = LUSelInvWorkspace{Tv, Ti}(
-        n, _LUFactors{Tv, Ti}(),
-        Ti[], Ti[], Ti[], Ti[], Ti[], Ti[],
-        Int[], Int[], Int[], Tv[],
-        Int[], Int[], Int[], Tv[],
-        Int[], Tv[],
-        Int[], Int[], Int[], Int[], Tv[],
+        n, _LUFactors{Tv, Ti}(), ntuple(_ -> Ti[], 6),
+        _FactorTriangle{Tv}(), _FactorTriangle{Tv}(), Int[],
+        _StrictTriangle(), _StrictTriangle(), Tv[],
         Vector{Int}(SparseArrays.getcolptr(B)), Vector{Int}(rowvals(B)), Int[],
         0,
     )
     return _refresh_lu!(ws, F)
 end
 
-# The prepared pointer arrays are empty on construction. On reuse, equal
-# effective patterns and permutations preserve every structural zero, even
-# when the new factors come from a different solver.
+# On reuse, equal effective patterns and permutations preserve every structural
+# zero, even when the new factors come from a different solver.
 function _refresh_lu!(ws, F)
     changed, zero_requests = _read_lu!(ws, F)
     changed && _prepare!(ws, zero_requests)
@@ -217,7 +220,7 @@ function _selinv_lu!(dest::SparseMatrixCSC, ws::LUSelInvWorkspace{Tv, Ti}, F::Fa
                 "Construct a new LUSelInvWorkspace(F, B) for these factor types.",
         ),
     )
-    _check_dest_pattern(dest, ws)
+    _check_dest_pattern(dest, size(ws), ws.B_colptr, ws.B_rowval)
     _refresh_lu!(ws, F)
     _selinv_lu_numeric!(ws)
     return _selinv_lu_extract!(dest, ws)
@@ -244,66 +247,32 @@ function _selinv_lu_diag(F::Factorization, depermute::Bool)
     return nonzeros(_selinv_lu(F, D))
 end
 
-function _check_dest_pattern(dest::SparseMatrixCSC, ws::LUSelInvWorkspace)
-    size(dest) == size(ws) || throw(
-        DimensionMismatch("dest has size $(size(dest)), workspace has size $(size(ws))"),
-    )
-    (SparseArrays.getcolptr(dest) == ws.B_colptr && rowvals(dest) == ws.B_rowval) ||
-        throw(ArgumentError("dest must have the sparsity pattern the workspace was prepared for"))
-    return nothing
-end
-
-function _factor_structure_matches(ws::LUSelInvWorkspace)
-    f = ws.factors
-    return f.Lp == ws.prepared_Lp && f.Lj == ws.prepared_Lj &&
-        f.Up == ws.prepared_Up && f.Ui == ws.prepared_Ui &&
-        f.P == ws.prepared_P && f.Q == ws.prepared_Q
-end
+_factor_structure_matches(ws::LUSelInvWorkspace) = ws.prepared == _factor_structure(ws.factors)
 
 # ── Symbolic preparation ─────────────────────────────────────────────────────
 
-function _prepare!(ws::LUSelInvWorkspace{Tv}, zero_requests) where {Tv}
+function _prepare!(ws::LUSelInvWorkspace, zero_requests)
     f = ws.factors
     n = ws.n
-    for (dst, src) in (
-            (ws.prepared_Lp, f.Lp), (ws.prepared_Lj, f.Lj), (ws.prepared_Up, f.Up),
-            (ws.prepared_Ui, f.Ui), (ws.prepared_P, f.P), (ws.prepared_Q, f.Q),
-        )
-        resize!(dst, length(src))
-        copyto!(dst, src)
-    end
-    _prepare_L!(ws)
-    _prepare_U!(ws)
+    # Forget the old structure first and record the new one last. If preparation
+    # is interrupted, the next call then prepares again instead of trusting
+    # half-built arrays.
+    empty!(first(ws.prepared))
+    _transpose_strict!(ws.L, f.Lp, f.Lj, n)
+    _transpose_strict!(ws.U, f.Up, f.Ui, n, ws.U_diag_src)
     pinv = Vector{Int}(undef, n)
     qinv = Vector{Int}(undef, n)
     @inbounds for k in 1:n
         pinv[f.P[k] + 1] = k
         qinv[f.Q[k] + 1] = k
     end
-    req_lo_ptr, req_lo_idx, req_up_ptr, req_up_idx = _requested_entries(ws, pinv, qinv, zero_requests)
-    _closure!(ws, req_lo_ptr, req_lo_idx, req_up_ptr, req_up_idx)
+    _closure!(ws, pinv, qinv, zero_requests)
     _request_sources!(ws, pinv, qinv, zero_requests)
-    resize!(ws.X_val, length(ws.lo_rowval) + length(ws.up_colval) + n)
+    resize!(ws.X_val, length(ws.lo.idx) + length(ws.up.idx) + n)
+    foreach(ws.prepared, _factor_structure(f)) do dst, src
+        copyto!(resize!(dst, length(src)), src)
+    end
     ws.preparations += 1
-    return ws
-end
-
-# Strictly lower part of L, by columns, from UMFPACK's row storage.
-function _prepare_L!(ws::LUSelInvWorkspace)
-    f = ws.factors
-    _transpose_strict_structure!(ws.L_colptr, ws.L_rowval, ws.L_src, f.Lp, f.Lj, ws.n)
-    resize!(ws.L_val, length(ws.L_src))
-    return ws
-end
-
-# Strictly upper part of U, by rows, from UMFPACK's column storage.
-function _prepare_U!(ws::LUSelInvWorkspace)
-    f = ws.factors
-    _transpose_strict_structure!(
-        ws.U_rowptr, ws.U_colval, ws.U_src, f.Up, f.Ui, ws.n, ws.U_diag_src,
-    )
-    resize!(ws.U_val, length(ws.U_src))
-    resize!(ws.U_diag, ws.n)
     return ws
 end
 
@@ -311,7 +280,8 @@ end
 # L by rows, U by columns. Transpose that structure to 1-based storage and
 # retain each entry's source position for numeric refresh. Optionally collect
 # the diagonal sources in the same pass (U needs them; L is unit triangular).
-function _transpose_strict_structure!(ptr, idx, src, native_ptr, native_idx, n, diag_src = nothing)
+function _transpose_strict!(factor::_FactorTriangle, native_ptr, native_idx, n, diag_src = nothing)
+    ptr, idx, src = factor.pattern.ptr, factor.pattern.idx, factor.src
     resize!(ptr, n + 1)
     fill!(ptr, 0)
     if diag_src !== nothing
@@ -333,6 +303,7 @@ function _transpose_strict_structure!(ptr, idx, src, native_ptr, native_idx, n, 
     nz = ptr[n + 1] - 1
     resize!(idx, nz)
     resize!(src, nz)
+    resize!(factor.val, nz)
     next = ptr[1:n]
     # Outer indices are visited in order, so each output segment is sorted.
     @inbounds for i in 1:n, t in (native_ptr[i] + 1):native_ptr[i + 1]
@@ -344,52 +315,49 @@ function _transpose_strict_structure!(ptr, idx, src, native_ptr, native_idx, n, 
             next[k] = s + 1
         end
     end
+    return factor
+end
+
+@inline _is_known_zero(::Nothing, t) = false
+@inline _is_known_zero(zero_requests, t) = @inbounds zero_requests[t]
+
+# One triangle of the closure N while it is built. Linked lists give, for an
+# index t, the segments that contain it: `head[t]` is the last entry s of `out`
+# with `out.idx[s] == t`, `link[s]` the one before it (0 if none) and `owner[s]`
+# the segment of s. `request[k]` starts the list of requests for segment k.
+struct _ClosureSide
+    out::_StrictTriangle
+    seen::Vector{Int}
+    head::Vector{Int}
+    link::Vector{Int}
+    owner::Vector{Int}
+    request::Vector{Int}
+end
+
+function _ClosureSide(out::_StrictTriangle, n, expected)
+    resize!(out.ptr, n + 1)[1] = 1
+    sizehint!(empty!(out.idx), expected)
+    return _ClosureSide(out, zeros(Int, n), zeros(Int, n), Int[], Int[], zeros(Int, n))
+end
+
+# Add index t to segment i, the last one of `idx`, unless `seen` there.
+@inline function _insert!(idx, seen, i, t)
+    @inbounds if seen[t] != i
+        seen[t] = i
+        push!(idx, t)
+    end
     return nothing
 end
 
-# Requested entries of A⁻¹, as entries (r, c) of X: those below the diagonal
-# grouped by column c, those above grouped by row r. Diagonal entries of X are
-# always computed and need no record.
-function _requested_entries(ws::LUSelInvWorkspace, pinv, qinv, zero_requests)
-    n = ws.n
-    lo_ptr = zeros(Int, n + 1)
-    up_ptr = zeros(Int, n + 1)
-    B_colptr, B_rowval = ws.B_colptr, ws.B_rowval
-    @inbounds for b in 1:n, t in B_colptr[b]:(B_colptr[b + 1] - 1)
-        !isnothing(zero_requests) && zero_requests[t] && continue
-        r, c = qinv[B_rowval[t]], pinv[b]
-        if r > c
-            lo_ptr[c + 1] += 1
-        elseif r < c
-            up_ptr[r + 1] += 1
-        end
+# Add the indices greater than i of segment k of T.
+@inline function _insert_above!(idx, seen, i, T::_StrictTriangle, k)
+    from = T.idx
+    @inbounds lo, hi = T.ptr[k], T.ptr[k + 1] - 1
+    lo = searchsortedfirst(from, i + 1, lo, hi, Base.Order.Forward)
+    @inbounds for s in lo:hi
+        _insert!(idx, seen, i, from[s])
     end
-    lo_ptr[1] = up_ptr[1] = 1
-    @inbounds for k in 1:n
-        lo_ptr[k + 1] += lo_ptr[k]
-        up_ptr[k + 1] += up_ptr[k]
-    end
-    lo_idx = Vector{Int}(undef, lo_ptr[n + 1] - 1)
-    up_idx = Vector{Int}(undef, up_ptr[n + 1] - 1)
-    lo_next = lo_ptr[1:n]
-    up_next = up_ptr[1:n]
-    @inbounds for b in 1:n, t in B_colptr[b]:(B_colptr[b + 1] - 1)
-        !isnothing(zero_requests) && zero_requests[t] && continue
-        r, c = qinv[B_rowval[t]], pinv[b]
-        if r > c
-            lo_idx[lo_next[c]] = r
-            lo_next[c] += 1
-        elseif r < c
-            up_idx[up_next[r]] = c
-            up_next[r] += 1
-        end
-    end
-    return lo_ptr, lo_idx, up_ptr, up_idx
-end
-
-# First index s in lo:hi with v[s] > x (hi + 1 if none); v[lo:hi] is sorted.
-@inline function _first_greater(v, lo, hi, x)
-    return searchsortedfirst(v, x + 1, lo, hi, Base.Order.Forward)
+    return nothing
 end
 
 # Compute the closure N of the requested entries and the diagonal (see the
@@ -399,124 +367,90 @@ end
 #
 #   low(i) = req ∪ R(i) ∪ ⋃_{k<i, i ∈ C(k)} low(k) ∩ (i, n]
 #                       ∪ ⋃_{k<i, i ∈ upp(k)} R(k) ∩ (i, n]
-#   upp(i) = req ∪ ⋃_{k<i, i ∈ low(k)} C(k) ∩ (i, n]
-#                ∪ ⋃_{k<i, i ∈ R(k)} upp(k) ∩ (i, n]
+#   upp(i) = req        ∪ ⋃_{k<i, i ∈ R(k)} upp(k) ∩ (i, n]
+#                       ∪ ⋃_{k<i, i ∈ low(k)} C(k) ∩ (i, n]
 #
-# Every set on the right-hand sides is final when i is reached. The `k` with
-# i ∈ C(k) (row i of L) and i ∈ R(k) (column i of U) are read from UMFPACK's
-# native storage; the `k` with i ∈ low(k) or i ∈ upp(k) are kept in linked lists.
-function _closure!(ws::LUSelInvWorkspace, req_lo_ptr, req_lo_idx, req_up_ptr, req_up_idx)
+# Every set on the right-hand sides is final when i is reached. Apart from the
+# term R(i) of rule (d), the two lines are one rule with the triangles swapped.
+function _closure!(ws::LUSelInvWorkspace, pinv, qinv, zero_requests)
     f = ws.factors
     n = ws.n
-    L_colptr, L_rowval = ws.L_colptr, ws.L_rowval
-    U_rowptr, U_colval = ws.U_rowptr, ws.U_colval
-    lo_colptr = resize!(ws.lo_colptr, n + 1)
-    up_rowptr = resize!(ws.up_rowptr, n + 1)
-    lo_rowval = empty!(ws.lo_rowval)
-    up_colval = empty!(ws.up_colval)
-    sizehint!(lo_rowval, length(U_colval) + length(req_lo_idx))
-    sizehint!(up_colval, length(L_rowval) + length(req_up_idx))
-    lo_colptr[1] = 1
-    up_rowptr[1] = 1
-    seen_lo = zeros(Int, n)
-    seen_up = zeros(Int, n)
-    # Linked lists: lo_head[r] → columns k < r with r ∈ low(k); up_head[c] → rows
-    # k < c with c ∈ upp(k).
-    lo_head = zeros(Int, n)
-    up_head = zeros(Int, n)
-    lo_list_k = Int[]
-    lo_list_next = Int[]
-    up_list_k = Int[]
-    up_list_next = Int[]
-    @inbounds for i in 1:n
-        # ── low(i)
-        for t in req_lo_ptr[i]:(req_lo_ptr[i + 1] - 1)
-            r = req_lo_idx[t]
-            seen_lo[r] == i || (seen_lo[r] = i; push!(lo_rowval, r))
-        end
-        for t in U_rowptr[i]:(U_rowptr[i + 1] - 1)
-            r = U_colval[t]
-            seen_lo[r] == i || (seen_lo[r] = i; push!(lo_rowval, r))
-        end
-        for t in (f.Lp[i] + 1):f.Lp[i + 1]          # row i of L
-            k = f.Lj[t] + 1
-            k < i || continue
-            hi = lo_colptr[k + 1] - 1
-            for s in _first_greater(lo_rowval, lo_colptr[k], hi, i):hi
-                r = lo_rowval[s]
-                seen_lo[r] == i || (seen_lo[r] = i; push!(lo_rowval, r))
-            end
-        end
-        node = up_head[i]                           # k < i with i ∈ upp(k)
-        while node != 0
-            k = up_list_k[node]
-            hi = U_rowptr[k + 1] - 1
-            for s in _first_greater(U_colval, U_rowptr[k], hi, i):hi
-                r = U_colval[s]
-                seen_lo[r] == i || (seen_lo[r] = i; push!(lo_rowval, r))
-            end
-            node = up_list_next[node]
-        end
-        sort!(view(lo_rowval, lo_colptr[i]:length(lo_rowval)))
-        lo_colptr[i + 1] = length(lo_rowval) + 1
-        # ── upp(i)
-        for t in req_up_ptr[i]:(req_up_ptr[i + 1] - 1)
-            c = req_up_idx[t]
-            seen_up[c] == i || (seen_up[c] = i; push!(up_colval, c))
-        end
-        node = lo_head[i]                           # k < i with i ∈ low(k)
-        while node != 0
-            k = lo_list_k[node]
-            hi = L_colptr[k + 1] - 1
-            for s in _first_greater(L_rowval, L_colptr[k], hi, i):hi
-                c = L_rowval[s]
-                seen_up[c] == i || (seen_up[c] = i; push!(up_colval, c))
-            end
-            node = lo_list_next[node]
-        end
-        for t in (f.Up[i] + 1):f.Up[i + 1]          # column i of U
-            k = f.Ui[t] + 1
-            k < i || continue
-            hi = up_rowptr[k + 1] - 1
-            for s in _first_greater(up_colval, up_rowptr[k], hi, i):hi
-                c = up_colval[s]
-                seen_up[c] == i || (seen_up[c] = i; push!(up_colval, c))
-            end
-        end
-        sort!(view(up_colval, up_rowptr[i]:length(up_colval)))
-        up_rowptr[i + 1] = length(up_colval) + 1
-        # ── record column i of low and row i of upp in the linked lists
-        for s in lo_colptr[i]:(lo_colptr[i + 1] - 1)
-            r = lo_rowval[s]
-            push!(lo_list_k, i)
-            push!(lo_list_next, lo_head[r])
-            lo_head[r] = length(lo_list_k)
-        end
-        for s in up_rowptr[i]:(up_rowptr[i + 1] - 1)
-            c = up_colval[s]
-            push!(up_list_k, i)
-            push!(up_list_next, up_head[c])
-            up_head[c] = length(up_list_k)
-        end
+    L, U = ws.L.pattern, ws.U.pattern
+    low = _ClosureSide(ws.lo, n, length(U.idx))
+    upp = _ClosureSide(ws.up, n, length(L.idx))
+    # Requested entries (r, c) of X, grouped by segment. Diagonal entries are
+    # always computed and need no record.
+    request_idx = Vector{Int}(undef, length(ws.B_rowval))
+    request_link = Vector{Int}(undef, length(ws.B_rowval))
+    @inbounds for b in 1:n, t in ws.B_colptr[b]:(ws.B_colptr[b + 1] - 1)
+        r, c = qinv[ws.B_rowval[t]], pinv[b]
+        (r == c || _is_known_zero(zero_requests, t)) && continue
+        k, request_idx[t] = minmax(r, c)
+        head = (r > c ? low : upp).request
+        request_link[t] = head[k]
+        head[k] = t
+    end
+    for i in 1:n
+        _insert_above!(low.out.idx, low.seen, i, U, i)
+        _close_segment!(low, upp, i, f.Lp, f.Lj, U, request_idx, request_link)
+        _close_segment!(upp, low, i, f.Up, f.Ui, L, request_idx, request_link)
     end
     return ws
 end
 
+# Finish segment i of `side`. `native_ptr` and `native_idx` hold the factor on
+# this side of the diagonal in its native storage, whose segment i lists the
+# k < i with i in segment k of that factor. `opposite_factor` is the factor on
+# the other side.
+function _close_segment!(
+        side::_ClosureSide, opposite::_ClosureSide, i, native_ptr, native_idx,
+        opposite_factor::_StrictTriangle, request_idx, request_link,
+    )
+    out, seen, head, link, owner = side.out, side.seen, side.head, side.link, side.owner
+    idx = out.idx
+    @inbounds begin
+        t = side.request[i]
+        while t != 0
+            _insert!(idx, seen, i, request_idx[t])
+            t = request_link[t]
+        end
+        for t in (native_ptr[i] + 1):native_ptr[i + 1]
+            k = native_idx[t] + 1
+            k < i && _insert_above!(idx, seen, i, out, k)
+        end
+        s = opposite.head[i]
+        while s != 0
+            _insert_above!(idx, seen, i, opposite_factor, opposite.owner[s])
+            s = opposite.link[s]
+        end
+        segment = out.ptr[i]:length(idx)
+        sort!(view(idx, segment))
+        out.ptr[i + 1] = last(segment) + 1
+        resize!(link, last(segment))
+        resize!(owner, last(segment))
+        for s in segment
+            t = idx[s]
+            owner[s] = i
+            link[s] = head[t]
+            head[t] = s
+        end
+    end
+    return nothing
+end
+
 # For each requested entry of A⁻¹, its source in X_val.
 function _request_sources!(ws::LUSelInvWorkspace, pinv, qinv, zero_requests)
-    n = ws.n
-    nlo = length(ws.lo_rowval)
-    nup = length(ws.up_colval)
-    B_colptr, B_rowval = ws.B_colptr, ws.B_rowval
-    src = resize!(ws.B_src, length(B_rowval))
-    @inbounds for b in 1:n, t in B_colptr[b]:(B_colptr[b + 1] - 1)
-        r, c = qinv[B_rowval[t]], pinv[b]
-        src[t] = if !isnothing(zero_requests) && zero_requests[t]
+    nlo = length(ws.lo.idx)
+    nup = length(ws.up.idx)
+    src = resize!(ws.B_src, length(ws.B_rowval))
+    @inbounds for b in 1:ws.n, t in ws.B_colptr[b]:(ws.B_colptr[b + 1] - 1)
+        r, c = qinv[ws.B_rowval[t]], pinv[b]
+        src[t] = if _is_known_zero(zero_requests, t)
             0
         elseif r > c
-            _find_sorted(ws.lo_rowval, ws.lo_colptr[c], ws.lo_colptr[c + 1] - 1, r)
+            _find(ws.lo.idx, ws.lo.ptr[c], ws.lo.ptr[c + 1] - 1, r)
         elseif r < c
-            nlo + _find_sorted(ws.up_colval, ws.up_rowptr[r], ws.up_rowptr[r + 1] - 1, c)
+            nlo + _find(ws.up.idx, ws.up.ptr[r], ws.up.ptr[r + 1] - 1, c)
         else
             nlo + nup + r
         end
@@ -524,9 +458,12 @@ function _request_sources!(ws::LUSelInvWorkspace, pinv, qinv, zero_requests)
     return ws
 end
 
-@inline function _find_sorted(v, lo, hi, x)
-    s = searchsortedfirst(v, x, lo, hi, Base.Order.Forward)
-    (s <= hi && v[s] == x) || _closure_error()
+# Position of x in the sorted v[lo:hi], searching forward from lo.
+@inline function _find(v, lo, hi, x)
+    @inbounds begin
+        s = (lo > hi || v[lo] >= x) ? lo : _gallop(v, lo, hi, x)
+        (s <= hi && v[s] == x) || _closure_error()
+    end
     return s
 end
 
@@ -537,162 +474,105 @@ end
 
 # ── Numeric phase ────────────────────────────────────────────────────────────
 
-# First index s ≥ lo in the sorted v[lo:hi] with v[s] ≥ x (hi + 1 if none).
-# Exponential search keeps short skips cheap.
-@inline function _gallop_geq(v, lo, hi, x)
-    @inbounds begin
-        (lo > hi || v[lo] >= x) && return lo
-        step = 1
-        while lo + step <= hi && v[lo + step] < x
-            lo += step
-            step <<= 1
-        end
-        return searchsortedfirst(v, x, lo + 1, min(lo + step, hi), Base.Order.Forward)
+function _load_values!(factor::_FactorTriangle, native)
+    @inbounds for t in eachindex(factor.val, factor.src)
+        factor.val[t] = native[factor.src[t]]
     end
+    return factor
 end
 
-# Position of x in the sorted v[lo:hi], searching forward from lo.
-@inline function _gallop_find(v, lo, hi, x)
-    s = _gallop_geq(v, lo, hi, x)
-    @inbounds (s <= hi && v[s] == x) || _closure_error()
-    return s
+# Overwrite segment k of the triangle `same` of X with
+#
+#     X⟨t, k⟩ = Σ_{i ∈ factor(k)} X⟨t, i⟩ factor⟨i, k⟩.
+#
+# For the lower triangle ⟨t, k⟩ is row t, column k and the factor is L; for the
+# upper triangle it is row k, column t and the factor is U. X⟨t, i⟩ is stored in
+# segment i of `same` if t > i, on the diagonal if t = i and in segment t of the
+# `opposite` triangle if t < i. Each part of X starts after its offset.
+@inline function _accumulate_segment!(
+        X, k, same::_StrictTriangle, same_offset, opposite::_StrictTriangle,
+        opposite_offset, diag_offset, factor::_FactorTriangle,
+    )
+    idx, factor_idx, factor_val = same.idx, factor.pattern.idx, factor.val
+    a_lo, a_hi = first(_segment(same, k)), last(_segment(same, k))
+    s_lo, s_hi = first(_segment(factor.pattern, k)), last(_segment(factor.pattern, k))
+    @inbounds begin
+        for a in a_lo:a_hi
+            X[same_offset + a] = zero(eltype(X))
+        end
+        # Entries with t ≥ i: the diagonal and segment i of the same triangle.
+        a0 = a_lo
+        for s in s_lo:s_hi
+            i = factor_idx[s]
+            v = factor_val[s]
+            while a0 <= a_hi && idx[a0] < i
+                a0 += 1
+            end
+            a = a0
+            if a <= a_hi && idx[a] == i
+                X[same_offset + a] += X[diag_offset + i] * v
+                a += 1
+            end
+            b, b_hi = same.ptr[i], same.ptr[i + 1] - 1
+            while a <= a_hi
+                b = _find(idx, b, b_hi, idx[a])
+                X[same_offset + a] += X[same_offset + b] * v
+                a += 1
+                b += 1
+            end
+        end
+        # Entries with t < i: segment t of the opposite triangle.
+        s0 = s_lo
+        for a in a_lo:a_hi
+            t = idx[a]
+            while s0 <= s_hi && factor_idx[s0] <= t
+                s0 += 1
+            end
+            s0 > s_hi && break
+            b, b_hi = opposite.ptr[t], opposite.ptr[t + 1] - 1
+            acc = zero(eltype(X))
+            for s in s0:s_hi
+                b = _find(opposite.idx, b, b_hi, factor_idx[s])
+                acc += X[opposite_offset + b] * factor_val[s]
+                b += 1
+            end
+            X[same_offset + a] += acc
+        end
+    end
+    return nothing
 end
 
 function _selinv_lu_numeric!(ws::LUSelInvWorkspace{Tv}) where {Tv}
     f = ws.factors
-    n = ws.n
-    L_colptr, L_rowval, L_val = ws.L_colptr, ws.L_rowval, ws.L_val
-    U_rowptr, U_colval, U_val = ws.U_rowptr, ws.U_colval, ws.U_val
-    U_diag = ws.U_diag
-    @inbounds begin
-        for t in eachindex(L_val)
-            L_val[t] = f.Lx[ws.L_src[t]]
-        end
-        for t in eachindex(U_val)
-            U_val[t] = f.Ux[ws.U_src[t]]
-        end
-        for k in 1:n
-            s = ws.U_diag_src[k]
-            U_diag[k] = iszero(s) ? zero(Tv) : f.Ux[s]
-        end
-    end
-    lo_colptr, lo_rowval = ws.lo_colptr, ws.lo_rowval
-    up_rowptr, up_colval = ws.up_rowptr, ws.up_colval
-    X = ws.X_val
-    nlo = length(lo_rowval)
-    nup = length(up_colval)
-    dg = nlo + nup
-    @inbounds for k in n:-1:1
-        ukk = U_diag[k]
+    L, U, lo, up, X = ws.L, ws.U, ws.lo, ws.up, ws.X_val
+    _load_values!(L, f.Lx)
+    _load_values!(U, f.Ux)
+    nlo = length(lo.idx)
+    dg = nlo + length(up.idx)
+    @inbounds for k in ws.n:-1:1
+        s = ws.U_diag_src[k]
+        ukk = iszero(s) ? zero(Tv) : f.Ux[s]
         iszero(ukk) && throw(SingularException(Int(f.Q[k]) + 1))
         inv_ukk = inv(ukk)
-        a_lo, a_hi = lo_colptr[k], lo_colptr[k + 1] - 1      # low(k)
-        l_lo, l_hi = L_colptr[k], L_colptr[k + 1] - 1        # C(k)
-        c_lo, c_hi = up_rowptr[k], up_rowptr[k + 1] - 1      # upp(k)
-        u_lo, u_hi = U_rowptr[k], U_rowptr[k + 1] - 1        # R(k)
 
-        # ── X[r, k] = -Σ_{i ∈ C(k)} X[r, i] L[i, k] for r ∈ low(k)
-        for a in a_lo:a_hi
-            X[a] = zero(Tv)
-        end
-        # Entries X[r, i] with r ≥ i: diagonal or column i of the lower part.
-        a0 = a_lo
-        for s in l_lo:l_hi
-            i = L_rowval[s]
-            lik = L_val[s]
-            while a0 <= a_hi && lo_rowval[a0] < i
-                a0 += 1
-            end
-            a = a0
-            if a <= a_hi && lo_rowval[a] == i
-                X[a] += X[dg + i] * lik
-                a += 1
-            end
-            b = lo_colptr[i]
-            b_hi = lo_colptr[i + 1] - 1
-            while a <= a_hi
-                b = _gallop_find(lo_rowval, b, b_hi, lo_rowval[a])
-                X[a] += X[b] * lik
-                a += 1
-                b += 1
-            end
-        end
-        # Entries X[r, i] with r < i: row r of the upper part.
-        s0 = l_lo
-        for a in a_lo:a_hi
-            r = lo_rowval[a]
-            while s0 <= l_hi && L_rowval[s0] <= r
-                s0 += 1
-            end
-            s0 > l_hi && break
-            b = up_rowptr[r]
-            b_hi = up_rowptr[r + 1] - 1
-            acc = zero(Tv)
-            for s in s0:l_hi
-                b = _gallop_find(up_colval, b, b_hi, L_rowval[s])
-                acc += X[nlo + b] * L_val[s]
-                b += 1
-            end
-            X[a] += acc
-        end
-        for a in a_lo:a_hi
+        # X[r, k] = -Σ_{i ∈ C(k)} X[r, i] L[i, k] for r ∈ low(k)
+        _accumulate_segment!(X, k, lo, 0, up, nlo, dg, L)
+        for a in _segment(lo, k)
             X[a] = -X[a]
         end
 
-        # ── X[k, c] = -Σ_{j ∈ R(k)} U[k, j] X[j, c] / U[k, k] for c ∈ upp(k)
-        for c in c_lo:c_hi
-            X[nlo + c] = zero(Tv)
-        end
-        # Entries X[j, c] with j ≤ c: diagonal or row j of the upper part.
-        c0 = c_lo
-        for s in u_lo:u_hi
-            j = U_colval[s]
-            ukj = U_val[s]
-            while c0 <= c_hi && up_colval[c0] < j
-                c0 += 1
-            end
-            c = c0
-            if c <= c_hi && up_colval[c] == j
-                X[nlo + c] += ukj * X[dg + j]
-                c += 1
-            end
-            b = up_rowptr[j]
-            b_hi = up_rowptr[j + 1] - 1
-            while c <= c_hi
-                b = _gallop_find(up_colval, b, b_hi, up_colval[c])
-                X[nlo + c] += ukj * X[nlo + b]
-                c += 1
-                b += 1
-            end
-        end
-        # Entries X[j, c] with j > c: column c of the lower part.
-        s0 = u_lo
-        for c in c_lo:c_hi
-            col = up_colval[c]
-            while s0 <= u_hi && U_colval[s0] <= col
-                s0 += 1
-            end
-            s0 > u_hi && break
-            b = lo_colptr[col]
-            b_hi = lo_colptr[col + 1] - 1
-            acc = zero(Tv)
-            for s in s0:u_hi
-                b = _gallop_find(lo_rowval, b, b_hi, U_colval[s])
-                acc += U_val[s] * X[b]
-                b += 1
-            end
-            X[nlo + c] += acc
-        end
-        for c in c_lo:c_hi
+        # X[k, c] = -Σ_{j ∈ R(k)} U[k, j] X[j, c] / U[k, k] for c ∈ upp(k)
+        _accumulate_segment!(X, k, up, nlo, lo, 0, dg, U)
+        for c in _segment(up, k)
             X[nlo + c] = -X[nlo + c] * inv_ukk
         end
 
-        # ── X[k, k] = (1 - Σ_{j ∈ R(k)} U[k, j] X[j, k]) / U[k, k]
+        # X[k, k] = (1 - Σ_{j ∈ R(k)} U[k, j] X[j, k]) / U[k, k]
         acc = zero(Tv)
-        b = a_lo
-        for s in u_lo:u_hi
-            b = _gallop_find(lo_rowval, b, a_hi, U_colval[s])
-            acc += U_val[s] * X[b]
+        b, b_hi = lo.ptr[k], lo.ptr[k + 1] - 1
+        for s in _segment(U.pattern, k)
+            b = _find(lo.idx, b, b_hi, U.pattern.idx[s])
+            acc += U.val[s] * X[b]
             b += 1
         end
         X[dg + k] = (one(Tv) - acc) * inv_ukk

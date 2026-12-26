@@ -575,10 +575,14 @@ function _check_extract_size(Z::AbstractMatrix, B::SparseMatrixCSC)
     return nothing
 end
 
-function _check_extract_dest(dest::SparseMatrixCSC, B::SparseMatrixCSC)
-    size(dest) == size(B) || throw(DimensionMismatch("dest and B must have the same size"))
-    (dest.colptr == B.colptr && rowvals(dest) == rowvals(B)) || throw(
-        ArgumentError("dest must have the sparsity pattern of B"),
+# Every in-place method fills `nonzeros(dest)` by position, so `dest` must have
+# exactly the requested pattern, given here by its size, `colptr` and `rowval`.
+function _check_dest_pattern(dest::SparseMatrixCSC, dims, colptr, rowval)
+    size(dest) == dims || throw(
+        DimensionMismatch("dest has size $(size(dest)), the requested pattern has size $dims"),
+    )
+    (dest.colptr == colptr && rowvals(dest) == rowval) || throw(
+        ArgumentError("dest must have the requested sparsity pattern"),
     )
     return nothing
 end
@@ -785,7 +789,7 @@ pattern, cache a plan via [`selinv_extract_setup`](@ref) and use the `plan`
 method instead.
 """
 function selinv_extract!(dest::SparseMatrixCSC, S::SupernodalMatrix, B::SparseMatrixCSC)
-    _check_extract_dest(dest, B)
+    _check_dest_pattern(dest, size(B), B.colptr, rowvals(B))
     copyto!(nonzeros(dest), nonzeros(selinv_extract(S, B)))
     return dest
 end
@@ -800,7 +804,7 @@ via ordinary indexing. `dest` must carry `B`'s pattern.
 """
 function selinv_extract!(dest::SparseMatrixCSC, Z::AbstractMatrix, B::SparseMatrixCSC)
     _check_extract_size(Z, B)
-    _check_extract_dest(dest, B)
+    _check_dest_pattern(dest, size(B), B.colptr, rowvals(B))
     Z = Base.unalias(dest, Z)
     rv = rowvals(B)
     nzd = nonzeros(dest)

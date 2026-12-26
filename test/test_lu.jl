@@ -135,7 +135,10 @@ end
     @testset "Workspace reuse and pivot changes" begin
         rng = Xoshiro(9)
         n = 40
-        A1 = sprandn(rng, n, n, 0.1) + spdiagm(0 => 4 .+ rand(rng, n))
+        # A perturbation can change the stored pattern of a random LU factor
+        # even when the pivots stay fixed. Use a strictly diagonally dominant
+        # tridiagonal matrix so both factor patterns survive the small update.
+        A1 = spdiagm(-1 => fill(-1.0, n - 1), 0 => fill(4.0, n), 1 => fill(-1.0, n - 1))
         F = lu(A1)
         ws = LUSelInvWorkspace(F, A1)
         @test ws.preparations == 1
@@ -144,7 +147,7 @@ end
         @test lu_relerr(dest, inv(Matrix(A1))) < 1.0e-10
         @test ws.preparations == 1
 
-        # Same pattern, new values, same pivots: numeric phase only. The only
+        # Same factor patterns, new values, same pivots: numeric phase only. The only
         # allocation is the O(n) temporary workspace UMFPACK's get_numeric
         # takes from Julia's allocator; it does not grow with the fill.
         A2 = copy(A1)
